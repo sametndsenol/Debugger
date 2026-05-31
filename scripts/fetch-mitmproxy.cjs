@@ -69,6 +69,24 @@ async function run() {
   if (process.platform !== "win32") chmodSync(outBin, 0o755);
   rmSync(tmpDir, { recursive: true, force: true });
 
+  // macOS: Apple Silicon refuses to run unsigned executables, and Gatekeeper
+  // quarantines/"removes" untrusted binaries. Strip any quarantine attribute
+  // and apply an ad-hoc signature (no Apple Developer cert needed) so the
+  // bundled mitmdump actually launches inside our (unsigned) app.
+  if (process.platform === "darwin") {
+    try {
+      execFileSync("xattr", ["-cr", outBin], { stdio: "inherit" });
+    } catch (e) {
+      console.warn("[fetch-mitmproxy] xattr temizlenemedi:", e.message);
+    }
+    try {
+      execFileSync("codesign", ["--force", "--deep", "--sign", "-", outBin], { stdio: "inherit" });
+      console.log("[fetch-mitmproxy] ad-hoc imzalandı (codesign -)");
+    } catch (e) {
+      console.warn("[fetch-mitmproxy] codesign başarısız:", e.message);
+    }
+  }
+
   console.log(`[fetch-mitmproxy] hazır: ${outBin}`);
 }
 
