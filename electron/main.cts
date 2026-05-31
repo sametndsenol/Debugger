@@ -12,13 +12,12 @@
 //   5. On quit, gracefully shuts the wizard down so mitmproxy and adb
 //      proxy state are cleaned up.
 
-import { app, BrowserWindow, Menu, ipcMain, shell, Tray } from "electron";
+import { app, BrowserWindow, Menu, ipcMain, shell } from "electron";
 import { join, resolve } from "node:path";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { bootstrapUserDir } from "./config-bootstrap.cjs";
 import { loadWizardModules, type WizardHandle } from "./server-host.cjs";
 import { buildAppMenu } from "./menu.cjs";
-import { buildTray } from "./tray.cjs";
 
 function logToFile(line: string): void {
   try {
@@ -38,7 +37,6 @@ process.on("unhandledRejection", (reason) => {
 });
 
 let mainWindow: BrowserWindow | null = null;
-let tray: Tray | null = null;
 let wizard: WizardHandle | null = null;
 let shuttingDown = false;
 let bootstrapPaths: ReturnType<typeof bootstrapUserDir> | null = null;
@@ -60,11 +58,9 @@ if (!singleInstance) {
   });
 
   app.on("window-all-closed", () => {
-    // On macOS users typically expect apps to stay alive without windows.
-    // Everywhere else, hide to tray if the tray exists; otherwise quit.
-    if (process.platform !== "darwin" && !tray) {
-      void shutdownAndQuit();
-    }
+    // Closing the window fully quits on every platform (no tray, no
+    // background process). This also tears down mitmproxy + the adb proxy.
+    void shutdownAndQuit();
   });
 
   app.on("before-quit", (e) => {
@@ -165,11 +161,6 @@ Then quit and relaunch the app.</p>`);
   });
 
   await mainWindow.loadURL(setupUrl);
-
-  const resourcesDir = app.isPackaged
-    ? process.resourcesPath
-    : resolve(__dirname, "..", "electron", "resources");
-  tray = buildTray(() => mainWindow, shutdownAndQuit, resourcesDir);
 }
 
 async function shutdownAndQuit(): Promise<void> {
@@ -177,11 +168,6 @@ async function shutdownAndQuit(): Promise<void> {
   shuttingDown = true;
   try {
     await wizard?.shutdown();
-  } catch {
-    /* best-effort */
-  }
-  try {
-    tray?.destroy();
   } catch {
     /* best-effort */
   }
