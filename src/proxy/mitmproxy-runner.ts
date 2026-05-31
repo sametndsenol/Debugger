@@ -12,6 +12,22 @@ import type { Vendor } from "../config/schema.js";
 // from Finder/Dock) does NOT get on its PATH — GUI apps inherit only a minimal
 // PATH (/usr/bin:/bin:/usr/sbin:/sbin), so a `brew install mitmproxy` binary is
 // invisible unless we look here explicitly.
+function bundledMitmdumpCandidates(exe: string): string[] {
+  const out: string[] = [];
+  // Packaged Electron: <app>/Contents/Resources/mitmproxy (mac) or resources/ (win).
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) out.push(join(resourcesPath, "mitmproxy", exe));
+  // Dev / unpackaged: resources-bin/mitmproxy at the repo root (this file runs
+  // from dist/proxy or src/proxy, so two levels up is the repo root).
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    out.push(resolve(here, "..", "..", "resources-bin", "mitmproxy", exe));
+  } catch {
+    /* import.meta unavailable */
+  }
+  return out;
+}
+
 function commonBinDirs(): string[] {
   const home = homedir();
   return [
@@ -34,11 +50,20 @@ export async function resolveMitmdumpBinary(explicit?: string): Promise<string> 
     if (existsSync(explicit)) return explicit;
   }
   const exe = process.platform === "win32" ? "mitmdump.exe" : "mitmdump";
+
+  // 1. Bundled binary (shipped with the app — zero user install). In a packaged
+  //    Electron app it lives under resourcesPath/mitmproxy; in dev it's the
+  //    staged resources-bin/mitmproxy next to the repo.
+  for (const candidate of bundledMitmdumpCandidates(exe)) {
+    if (existsSync(candidate)) return candidate;
+  }
+
+  // 2. Known install locations (covers brew/pipx even under a minimal GUI PATH).
   for (const dir of commonBinDirs()) {
     const candidate = join(dir, exe);
     if (existsSync(candidate)) return candidate;
   }
-  // Fall back to PATH (covers Windows/conda or apps launched from a shell).
+  // 3. Fall back to PATH (covers Windows/conda or apps launched from a shell).
   if (await commandExists("mitmdump")) return "mitmdump";
   throw new Error(
     "mitmdump bulunamadı. macOS: `brew install mitmproxy` çalıştırıp uygulamayı yeniden başlatın. " +

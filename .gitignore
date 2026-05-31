@@ -42,3 +42,6 @@ license-signing-private*
 # Scratch / temp
 tmp-*
 *.tmp
+
+# Bundled mitmdump binary (fetched at build time by scripts/fetch-mitmproxy.cjs)
+resources-bin/

@@ -24,9 +24,11 @@
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true});require('node:fs').rmSync('dist-electron',{recursive:true,force:true});require('node:fs').rmSync('dist-installer',{recursive:true,force:true})\"",
+    "fetch:mitm": "node scripts/fetch-mitmproxy.cjs",
     "dist": "node scripts/patch-7za-for-no-symlinks.mjs && npm run build:all && electron-builder --win nsis portable --x64",
     "dist:portable": "node scripts/patch-7za-for-no-symlinks.mjs && npm run build:all && electron-builder --win portable --x64",
-    "dist:installer": "node scripts/patch-7za-for-no-symlinks.mjs && npm run build:all && electron-builder --win nsis --x64"
+    "dist:installer": "node scripts/patch-7za-for-no-symlinks.mjs && npm run build:all && electron-builder --win nsis --x64",
+    "dist:mac": "npm run build:all && electron-builder --mac"
   },
   "dependencies": {
     "@types/node-forge": "^1.3.14",

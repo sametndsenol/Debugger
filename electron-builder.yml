@@ -3,6 +3,10 @@ productName: Analytics Test
 copyright: Copyright (c) 2026
 asar: true
 
+# Download + stage the standalone mitmdump for this platform before packaging,
+# so the app bundles it and the user never has to install mitmproxy.
+beforeBuild: scripts/fetch-mitmproxy.cjs
+
 directories:
   buildResources: electron/resources
   output: dist-installer
@@ -26,6 +30,10 @@ extraResources:
     to: capture-script.py
   - from: templates
     to: templates
+  # Bundled standalone mitmdump (fetched by beforeBuild). Lands at
+  # <resources>/mitmproxy/mitmdump[.exe]; the proxy runner prefers it.
+  - from: resources-bin/mitmproxy
+    to: mitmproxy
 
 win:
   target:
@@ -48,6 +56,17 @@ nsis:
 
 portable:
   artifactName: "${productName}-${version}-portable.${ext}"
+
+mac:
+  target:
+    - target: dmg
+    - target: zip
+  category: public.app-category.developer-tools
+  artifactName: "${productName}-${version}-${arch}.${ext}"
+  # Unsigned build (no Apple Developer cert). Users may need to right-click →
+  # Open the first time. Set CSC_LINK/CSC_KEY_PASSWORD + notarize later.
+  identity: null
+  # icon: electron/resources/icon.icns
 
 # Signing left intentionally empty. To sign later, set CSC_LINK / CSC_KEY_PASSWORD
 # env vars in CI — electron-builder picks them up automatically.
