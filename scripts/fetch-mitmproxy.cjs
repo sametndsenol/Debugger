@@ -1,10 +1,18 @@
-// Downloads the standalone mitmdump binary for the CURRENT platform/arch and
-// places it in resources-bin/mitmproxy/, so electron-builder can bundle it.
-// The standalone build embeds Python — the end user installs NOTHING.
+// Downloads the standalone mitmdump for the CURRENT platform/arch and places it
+// in resources-bin/mitmproxy/, so electron-builder can bundle it. The standalone
+// build embeds Python — the end user installs NOTHING.
 //
 // Runnable directly (`node scripts/fetch-mitmproxy.cjs`) AND used as an
 // electron-builder `beforeBuild` hook (default export), so the binary is
 // always present before packaging regardless of how the build is invoked.
+//
+// Platform note: Windows/Linux ship a single self-contained mitmdump binary, so
+// we just copy that one file. macOS ships a full `mitmproxy.app` (PyInstaller):
+// the launcher at Contents/MacOS/mitmdump depends on its sibling
+// Contents/Frameworks AND on internal symlinks (Python.framework/Versions/
+// Current, Contents/Resources/* → ../Frameworks/*). So on macOS we extract the
+// WHOLE .app directly (tar preserves symlinks) — copying out the lone launcher,
+// or copying the bundle with fs.cp, breaks it and mitmdump won't start.
 
 const { existsSync, mkdirSync, writeFileSync, rmSync, copyFileSync, chmodSync, readdirSync } = require("node:fs");
 const { resolve, join } = require("node:path");
@@ -30,14 +38,17 @@ async function run() {
 
   const exe = process.platform === "win32" ? "mitmdump.exe" : "mitmdump";
   const outDir = resolve(__dirname, "..", "resources-bin", "mitmproxy");
-  const outBin = join(outDir, exe);
+  // On macOS the runnable launcher lives inside the bundled .app.
+  const outBin =
+    process.platform === "darwin"
+      ? join(outDir, "mitmproxy.app", "Contents", "MacOS", "mitmdump")
+      : join(outDir, exe);
 
   if (existsSync(outBin)) {
     console.log(`[fetch-mitmproxy] zaten var: ${outBin}`);
     return;
   }
 
-  mkdirSync(outDir, { recursive: true });
   const url = `https://downloads.mitmproxy.org/${MITM_VERSION}/mitmproxy-${MITM_VERSION}-${suffix}`;
   console.log(`[fetch-mitmproxy] indiriliyor: ${url}`);
 
@@ -50,41 +61,51 @@ async function run() {
   const archive = join(tmpDir, suffix);
   writeFileSync(archive, buf);
 
-  // Extract. On Windows the asset is a .zip — use PowerShell Expand-Archive
-  // (avoids git-bash GNU tar choking on `C:` paths). On macOS/Linux it's a
-  // .tar.gz — use tar.
-  if (process.platform === "win32") {
-    execFileSync(
-      "powershell",
-      ["-NoProfile", "-NonInteractive", "-Command", `Expand-Archive -LiteralPath "${archive}" -DestinationPath "${tmpDir}" -Force`],
-      { stdio: "inherit" }
-    );
-  } else {
-    execFileSync("tar", ["-xzf", archive, "-C", tmpDir], { stdio: "inherit" });
-  }
-
-  const found = findFile(tmpDir, exe);
-  if (!found) throw new Error(`arşivde ${exe} bulunamadı`);
-  copyFileSync(found, outBin);
-  if (process.platform !== "win32") chmodSync(outBin, 0o755);
-  rmSync(tmpDir, { recursive: true, force: true });
-
-  // macOS: Apple Silicon refuses to run unsigned executables, and Gatekeeper
-  // quarantines/"removes" untrusted binaries. Strip any quarantine attribute
-  // and apply an ad-hoc signature (no Apple Developer cert needed) so the
-  // bundled mitmdump actually launches inside our (unsigned) app.
   if (process.platform === "darwin") {
+    // Extract the entire .app directly into outDir, preserving symlinks (-p).
+    rmSync(outDir, { recursive: true, force: true });
+    mkdirSync(outDir, { recursive: true });
+    execFileSync("tar", ["-xzpf", archive, "-C", outDir], { stdio: "inherit" });
+    rmSync(tmpDir, { recursive: true, force: true });
+
+    if (!existsSync(outBin)) {
+      const found = findFile(outDir, exe);
+      throw new Error(`mitmdump beklenen konumda yok: ${outBin}` + (found ? ` (asıl: ${found})` : ""));
+    }
+    chmodSync(outBin, 0o755);
+
+    // De-quarantine + ad-hoc sign the WHOLE bundle (no Apple cert needed) so it
+    // launches inside our unsigned app. Best-effort: unsigned already runs once
+    // the bundle/symlinks are intact, so failures here are non-fatal.
+    const app = join(outDir, "mitmproxy.app");
     try {
-      execFileSync("xattr", ["-cr", outBin], { stdio: "inherit" });
+      execFileSync("xattr", ["-cr", app], { stdio: "inherit" });
     } catch (e) {
       console.warn("[fetch-mitmproxy] xattr temizlenemedi:", e.message);
     }
     try {
-      execFileSync("codesign", ["--force", "--deep", "--sign", "-", outBin], { stdio: "inherit" });
+      execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "inherit" });
       console.log("[fetch-mitmproxy] ad-hoc imzalandı (codesign -)");
     } catch (e) {
-      console.warn("[fetch-mitmproxy] codesign başarısız:", e.message);
+      console.warn("[fetch-mitmproxy] codesign atlandı:", e.message);
     }
+  } else {
+    // Windows/Linux: single self-contained binary — copy just that file.
+    mkdirSync(outDir, { recursive: true });
+    if (process.platform === "win32") {
+      execFileSync(
+        "powershell",
+        ["-NoProfile", "-NonInteractive", "-Command", `Expand-Archive -LiteralPath "${archive}" -DestinationPath "${tmpDir}" -Force`],
+        { stdio: "inherit" }
+      );
+    } else {
+      execFileSync("tar", ["-xzf", archive, "-C", tmpDir], { stdio: "inherit" });
+    }
+    const found = findFile(tmpDir, exe);
+    if (!found) throw new Error(`arşivde ${exe} bulunamadı`);
+    copyFileSync(found, outBin);
+    chmodSync(outBin, 0o755);
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 
   console.log(`[fetch-mitmproxy] hazır: ${outBin}`);

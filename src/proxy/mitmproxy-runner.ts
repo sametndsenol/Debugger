@@ -14,14 +14,24 @@ import type { Vendor } from "../config/schema.js";
 // invisible unless we look here explicitly.
 function bundledMitmdumpCandidates(exe: string): string[] {
   const out: string[] = [];
+  // On macOS mitmproxy is bundled as a .app; the launcher sits inside it and
+  // needs its sibling Frameworks, so point at the binary within the bundle.
+  // Other platforms ship the binary directly under mitmproxy/.
+  const rels =
+    process.platform === "darwin"
+      ? [join("mitmproxy.app", "Contents", "MacOS", exe), exe]
+      : [exe];
   // Packaged Electron: <app>/Contents/Resources/mitmproxy (mac) or resources/ (win).
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resourcesPath) out.push(join(resourcesPath, "mitmproxy", exe));
+  if (resourcesPath) {
+    for (const rel of rels) out.push(join(resourcesPath, "mitmproxy", rel));
+  }
   // Dev / unpackaged: resources-bin/mitmproxy at the repo root (this file runs
   // from dist/proxy or src/proxy, so two levels up is the repo root).
   try {
     const here = dirname(fileURLToPath(import.meta.url));
-    out.push(resolve(here, "..", "..", "resources-bin", "mitmproxy", exe));
+    const base = resolve(here, "..", "..", "resources-bin", "mitmproxy");
+    for (const rel of rels) out.push(join(base, rel));
   } catch {
     /* import.meta unavailable */
   }
