@@ -53,10 +53,11 @@ capture:
   includeUnknownRequests: false
   extraHosts: []
   logcatTag: "ANALYTICS_TEST"
-  # Set true to capture EVERY HTTPS request mitmproxy sees, not just
-  # known analytics hosts. Useful when an SDK uses an unexpected host
-  # and you want to find it in the live debug feed.
-  captureAll: false
+  # Default ON: capture EVERY HTTPS request mitmproxy sees, not just known
+  # analytics hosts — so nothing is missed if an SDK uses an unexpected host.
+  # Known vendors land in their tabs; everything else shows under Other/Debug.
+  # Set to false to capture only the known analytics hosts.
+  captureAll: true
 
 reports:
   outputDir: "./reports"

@@ -36,10 +36,11 @@ export const ConfigSchema = z
         includeUnknownRequests: z.boolean().default(false),
         extraHosts: z.array(z.string()).default([]),
         logcatTag: z.string().default("ANALYTICS_TEST"),
-        /** Debug knob: capture every HTTPS request mitmproxy sees, not
-         *  just analytics SDK hosts. Useful when you don't yet know
-         *  which host an SDK is targeting. */
-        captureAll: z.boolean().default(false)
+        /** Default ON: capture every HTTPS request mitmproxy sees, not just
+         *  the known analytics hosts, so nothing is missed when an SDK uses an
+         *  unexpected host. Known vendors still land in their tabs; the rest
+         *  show under Other/Debug. Set false to restrict to known hosts. */
+        captureAll: z.boolean().default(true)
       })
       .default({}),
     reports: z
