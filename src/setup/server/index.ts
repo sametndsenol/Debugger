@@ -13,7 +13,7 @@ import { parseSpecWithProvider } from "../../ai/spec-parser.js";
 import { parseCanonicalSpec } from "../../ai/canonical-spec.js";
 import { evaluateSpec } from "../../ai/spec-validator.js";
 import { buildSpecCsv, buildSpecReportHtml } from "../../ai/spec-report.js";
-import { readLicense, writeLicense, clearLicense, meetsTier, type LicenseTier } from "../../license/license-manager.js";
+import { readLicense, writeLicense, clearLicense, meetsTier } from "../../license/license-manager.js";
 import type { Vendor } from "../../config/schema.js";
 import type { ProxyManager } from "../proxy-manager.js";
 import type { CaCertInfo } from "../ca-cert.js";
@@ -250,13 +250,13 @@ export class SetupServer {
         handler: async (req, res) => {
           const body = await readRequestBody(req);
           const form = new URLSearchParams(body);
-          const tierRaw = form.get("tier") ?? "free";
-          const tier: LicenseTier = tierRaw === "ai" || tierRaw === "pro" ? tierRaw : "free";
+          // Tier is NEVER chosen by the user — it comes from the signed key.
+          // We only persist the key + email; readLicense derives the tier.
           try {
             await writeLicense({
-              tier,
+              tier: "free",
               email: form.get("email") ?? undefined,
-              key: form.get("key") ?? undefined
+              key: (form.get("key") ?? "").trim() || undefined
             });
             this.redirect(res, "/license?ok=1");
           } catch (err) {

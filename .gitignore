@@ -35,6 +35,9 @@ credentials*.json
 *service-account*.json
 ai-settings.json
 license.json
+# License SIGNING private key — must NEVER be committed (lets anyone forge keys)
+*.pem
+license-signing-private*
 
 # Scratch / temp
 tmp-*

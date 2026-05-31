@@ -87,39 +87,32 @@ export function renderLicense(info: LicenseInfo, params: URLSearchParams): strin
       .license-status { font-family:'JetBrains Mono', monospace; font-size:11px; color:var(--text-muted); }
     </style>
     <h2 style="margin:0 0 6px; font-size:18px;">License & tiers</h2>
-    <p style="color:var(--text-muted); font-size:13px; margin:0 0 18px;">Pick a tier to see what's included. Pro and AI tiers are not yet on sale — for now you can manually unlock them with a key (testing / pilot users only).</p>
+    <p style="color:var(--text-muted); font-size:13px; margin:0 0 18px;">Tier'lar imzalı bir lisans <b>key</b>'i ile açılır — kendin seçemezsin. Key'ini aşağıya yapıştır.</p>
     ${flash}
+    ${info.keyError ? `<div class="pill" style="background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.4); color:#fca5a5; padding:10px 16px; border-radius:6px; margin-bottom:16px;">Key geçersiz: ${escapeHtml(info.keyError)} → tier <b>free</b>'ye düştü.</div>` : ""}
     <div class="license-grid">${cards}</div>
 
     <div class="license-form">
-      <h3 style="margin:0 0 12px; font-size:13px;">Current license</h3>
+      <h3 style="margin:0 0 12px; font-size:13px;">Mevcut lisans</h3>
       <div class="kv" style="margin-bottom:18px;">
-        <div>Tier</div><div><strong style="color:#fff;">${tierLabel(info.tier)}</strong> <span class="license-status">(source: ${info.source})</span></div>
+        <div>Tier</div><div><strong style="color:#fff;">${tierLabel(info.tier)}</strong> <span class="license-status">(kaynak: ${info.source})</span></div>
         <div>Email</div><div class="license-status">${escapeHtml(info.email ?? "—")}</div>
-        <div>Key</div><div class="license-status">${escapeHtml(info.key ? info.key.slice(0, 8) + "…" : "—")}</div>
-        <div>Issued</div><div class="license-status">${escapeHtml(info.issuedAt ?? "—")}</div>
+        <div>Key</div><div class="license-status">${escapeHtml(info.key ? info.key.slice(0, 12) + "…" : "—")}</div>
+        <div>Bitiş</div><div class="license-status">${escapeHtml(info.expiresAt ?? "süresiz")}</div>
       </div>
 
       <form method="POST" action="/api/license" enctype="application/x-www-form-urlencoded">
         <div class="kv">
-          <div><label for="lic-email">Email</label></div>
+          <div><label for="lic-email">Email (opsiyonel)</label></div>
           <div><input id="lic-email" name="email" type="email" placeholder="you@example.com" value="${escapeHtml(info.email ?? "")}" /></div>
-          <div><label for="lic-tier">Tier</label></div>
-          <div>
-            <select id="lic-tier" name="tier" style="width:100%; padding:8px; background:#18181b; color:#fff; border:1px solid var(--border-color); border-radius:6px;">
-              <option value="free" ${info.tier === "free" ? "selected" : ""}>Free — live debug</option>
-              <option value="pro" ${info.tier === "pro" ? "selected" : ""}>Pro — + CSV / JSON export</option>
-              <option value="ai" ${info.tier === "ai" ? "selected" : ""}>AI — + spec doc comparison</option>
-            </select>
-          </div>
-          <div><label for="lic-key">Key (optional)</label></div>
-          <div><input id="lic-key" name="key" type="text" placeholder="paste your license key" value="${escapeHtml(info.key ?? "")}" /></div>
+          <div><label for="lic-key">Lisans key</label></div>
+          <div><textarea id="lic-key" name="key" rows="3" placeholder="lisans key'ini buraya yapıştır" style="width:100%; font-family:'JetBrains Mono',monospace; font-size:11px; background:#0b0e14; color:#e5e7eb; border:1px solid var(--border-color); border-radius:6px; padding:8px;">${escapeHtml(info.key ?? "")}</textarea></div>
         </div>
         <div style="display:flex; gap:8px; margin-top:14px;">
-          <button class="btn" type="submit">Save license</button>
-          <button class="btn secondary" type="submit" formaction="/api/license/clear">Reset to Free</button>
+          <button class="btn" type="submit">Key'i kaydet</button>
+          <button class="btn secondary" type="submit" formaction="/api/license/clear">Free'ye sıfırla</button>
         </div>
-        <p style="color:var(--text-muted); font-size:11px; margin-top:10px;">Stored at: <code>~/.analytics-test/license.json</code></p>
+        <p style="color:var(--text-muted); font-size:11px; margin-top:10px;">Saklandığı yer: <code>~/.analytics-test/license.json</code> · Key imzalıdır, düzenlenemez/forge edilemez.</p>
       </form>
     </div>
   `;

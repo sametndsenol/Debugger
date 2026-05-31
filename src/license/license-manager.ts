@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
+import { verifyLicense } from "./license-key.js";
 
 /**
  * Three-tier license model the desktop app gates behind:
@@ -24,7 +25,11 @@ export type LicenseInfo = {
   email?: string;
   key?: string;
   issuedAt?: string;
-  source: "file" | "default";
+  /** Expiry (ISO) derived from a signed key, if any. */
+  expiresAt?: string;
+  /** When a key is present but doesn't verify, why. */
+  keyError?: string;
+  source: "file" | "default" | "env";
 };
 
 const TIER_ORDER: Record<LicenseTier, number> = { free: 0, pro: 1, ai: 2 };
@@ -39,23 +44,34 @@ export function licenseFile(): string {
 
 export async function readLicense(): Promise<LicenseInfo> {
   // Env override for CI / tests / users who manage licensing externally.
-  // Takes precedence over the on-disk file so a one-shot run can downgrade
-  // or upgrade without touching the user's saved license.
+  // Takes precedence over everything so a one-shot run can up/downgrade.
   const envTier = process.env.ANALYTICS_TEST_LICENSE_TIER;
   if (envTier === "free" || envTier === "pro" || envTier === "ai") {
-    return { tier: envTier, source: "file" };
+    return { tier: envTier, source: "env" };
   }
   try {
     const buf = await readFile(licenseFile(), "utf8");
     const parsed = JSON.parse(buf) as Partial<LicenseInfo>;
-    const tier = normalizeTier(parsed.tier);
-    return {
-      tier,
-      email: typeof parsed.email === "string" ? parsed.email : undefined,
-      key: typeof parsed.key === "string" ? parsed.key : undefined,
-      issuedAt: typeof parsed.issuedAt === "string" ? parsed.issuedAt : undefined,
-      source: "file"
-    };
+    const key = typeof parsed.key === "string" ? parsed.key : undefined;
+    const email = typeof parsed.email === "string" ? parsed.email : undefined;
+
+    // The tier is NOT taken from the file's `tier` field (a user could just
+    // edit it). It is derived ONLY from a cryptographically verified key.
+    if (key) {
+      const result = verifyLicense(key);
+      if (result.valid) {
+        return {
+          tier: result.payload.tier,
+          email: result.payload.email ?? email,
+          key,
+          expiresAt: result.payload.exp ? new Date(result.payload.exp * 1000).toISOString() : undefined,
+          source: "file"
+        };
+      }
+      // Present but invalid/expired → stay on free, surface why.
+      return { tier: "free", email, key, keyError: result.reason, source: "file" };
+    }
+    return { tier: "free", email, source: "file" };
   } catch {
     return { tier: "free", source: "default" };
   }
