@@ -1,0 +1,33 @@
+// Drop into your AppDelegate (UIKit) or SceneDelegate. Guard with #if DEBUG so
+// this never reaches production.
+//
+// Handles: analytics-test://debug?proxyHost=192.168.1.24&proxyPort=8080
+
+#if DEBUG
+import UIKit
+
+extension AppDelegate {
+    func application(
+        _ app: UIApplication,
+        open url: URL,
+        options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+    ) -> Bool {
+        guard url.scheme == "analytics-test", url.host == "debug" else { return false }
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let host = comps?.queryItems?.first(where: { $0.name == "proxyHost" })?.value ?? ""
+        let port = Int(comps?.queryItems?.first(where: { $0.name == "proxyPort" })?.value ?? "0") ?? 0
+        AnalyticsTestDebug.applyProxyHint(host: host, port: port)
+        return true
+    }
+}
+#endif
+
+// SwiftUI scene-based variant:
+//
+// .onOpenURL { url in
+//     guard url.scheme == "analytics-test", url.host == "debug" else { return }
+//     let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+//     let host = comps?.queryItems?.first(where: { $0.name == "proxyHost" })?.value ?? ""
+//     let port = Int(comps?.queryItems?.first(where: { $0.name == "proxyPort" })?.value ?? "0") ?? 0
+//     AnalyticsTestDebug.applyProxyHint(host: host, port: port)
+// }

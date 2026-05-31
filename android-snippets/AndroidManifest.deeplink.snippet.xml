@@ -1,0 +1,14 @@
+<!--
+  Add to app/src/debug/AndroidManifest.xml inside <application>.
+  Production manifest must NOT include this.
+-->
+<activity android:name=".analytics.AnalyticsTestDebugActivity"
+          android:exported="true"
+          android:theme="@android:style/Theme.Translucent.NoTitleBar">
+    <intent-filter android:autoVerify="false">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="analytics-test" android:host="debug" />
+    </intent-filter>
+</activity>

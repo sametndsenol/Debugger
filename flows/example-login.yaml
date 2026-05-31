@@ -1,0 +1,12 @@
+appId: com.company.app
+---
+- launchApp
+- tapOn: "Giriş Yap"
+- tapOn:
+    id: "email-input"
+- inputText: "test@example.com"
+- tapOn:
+    id: "password-input"
+- inputText: "Sifre123!"
+- tapOn: "Devam Et"
+- assertVisible: "Ana Sayfa"

@@ -1,0 +1,155 @@
+syntax = "proto3";
+
+package app_measurement;
+
+message Bundle {
+    int32 protocol_version = 1;
+    message Event {
+        message EventParameter {
+            string name = 1;
+            // Wrap the scalar value slots in a oneof so proto3's "always
+            // fill primitive defaults" behavior doesn't make an unset
+            // int_value look like a real zero — without oneof, a string
+            // param decodes as { string_value: "...", int_value: 0,
+            // double_value: 0 } and our paramValue() picks the zero.
+            // int_value is uint64 because iOS session IDs (_si, _pi)
+            // can exceed 2^63-1. double_value at field 5 (fixed64)
+            // carries GA4 numerics like `value` / `price` / `revenue`.
+            oneof value {
+                string string_value = 2;
+                uint64 int_value = 3;
+                double double_value = 5;
+            }
+            // Used for compound params like `items[]` in view_item_list /
+            // purchase / add_to_cart — each list entry is one outer
+            // EventParameter (typically name="items") whose param_value
+            // holds the item's sub-params (item_id, item_name, price …).
+            repeated EventParameter param_value = 6;
+        }
+        repeated EventParameter param = 1;
+        string name = 2;
+        int64 timestamp_millis = 3;
+        int64 previous_timestamp_millis = 4;
+
+    }
+    repeated Event event = 2;
+
+    message UserProperty {
+        int64 set_timestamp_millis = 1;
+        string name = 2;
+        // Same oneof reasoning as EventParameter above — without it,
+        // unset numerics look like real zeros.
+        oneof value {
+            string string_value = 3;
+            uint64 int_value = 4;
+            double double_value = 5;
+        }
+    }
+    repeated UserProperty user_property = 3;
+
+    int64 upload_timestamp_millis = 4;
+    int64 start_timestamp_millis = 5;
+    int64 end_timestamp_millis = 6;
+    int64 previous_bundle_end_timestamp_millis = 7;
+
+    string platform = 8;
+    string operating_system_version = 9;
+    string device_model = 10;
+
+    string user_default_language = 11;
+
+    int32 time_zone_offset_minutes = 12;
+    string install_source = 13;
+    string app_id = 14;
+
+    string app_version = 16;
+
+    int32 gmp_version = 17;
+    int32 uploading_gmp_version = 18;
+
+    // x-ga-resettable_device_id (IDFV on iOS, advertising id on Android)
+    string resettable_device_id = 19;
+
+    // x-ga-npa (non-personalized ads). Wire type is varint (int32),
+    // not string — earlier reverse-engineered schemas had this wrong.
+    int32 npa = 20;
+
+    string app_instance_id = 21;
+    // x-ga-dev_cert_hash
+    string dev_cert_hash = 22;
+
+    int32 bundle_sequential_index = 23;
+
+    string gmp_app_id = 25;
+
+    int64 previous_bundle_start_timestamp_millis = 26;
+
+    string resettable_device_id_alt = 27; // Android ID or IDFV
+
+    // repeated SequenceProperty event_sequence_property = 29
+    // Firebase's internal per-event session/lifetime counters. Each entry
+    // describes one tracked event type (numeric id) with the number of
+    // occurrences in this session, lifetime, and a small set of sample
+    // timestamps. Heavily emitted by the iOS SDK on every bundle upload.
+    repeated SequenceProperty event_sequence_property = 29;
+
+    string firebase_instance_id = 30;
+
+    int32 app_version_major = 31;
+
+    // First-open timestamp, microseconds since epoch. Earlier schemas
+    // mis-labeled this as target_os_version (string) — the wire type is
+    // varint, and iOS payloads send a 16-digit microsecond stamp here.
+    int64 first_open_timestamp_micros = 35;
+
+    // Unknown field — int32, no known name. Common iOS values look like
+    // monotonically increasing counters (e.g. 42820019). Added so the
+    // protobuf decoder doesn't silently drop the field.
+    int32 unknown_45 = 45;
+
+    // x-ga-system_properties.dynamite_version
+    string system_properties_dynamite_version = 46;
+
+    // x-ga-gcs (google consent state)
+    string gcs_google_consent_state = 52;
+    // Unknown field — small int (typical values "2" / "3"), likely
+    // gcs_consent_signal_count per community dumps.
+    int32 unknown_53 = 53;
+    // 64 unknown, example values: "google_signals"
+    // Unknown field — 32-char hex UUID. Likely vendor / DMA consent id.
+    string unknown_63 = 63;
+    // x-ga-consent_diagnostics
+    string consent_diagnostics = 71;
+    // Unknown field — int32, observed value 0.
+    int32 unknown_72 = 72;
+
+    // x-ga-system_properties.delivery_index
+    int32 system_properties_delivery_index = 77;
+
+}
+
+// repeated SequenceProperty event_sequence_property = 29
+// Wire layout observed from iOS 5.5+ payloads:
+//   { id, Distribution { session_count, lifetime_count, [Sample { sample_index, [sample_value...] }] }, flag }
+// The exact semantics of the inner Distribution.sample entries are
+// undocumented; they appear to be timestamp_seconds samples bucketed by
+// some category index. We decode them losslessly so downstream tooling
+// can inspect them.
+message SequenceProperty {
+    message Distribution {
+        message Sample {
+            int32 sample_index = 1;
+            repeated int64 sample_value = 2;
+        }
+        int32 session_count = 1;
+        int32 lifetime_count = 2;
+        repeated Sample sample = 4;
+    }
+    int32 id = 1;
+    Distribution distribution = 2;
+    int32 flag = 4;
+}
+
+message Batch {
+    repeated Bundle bundle = 1;
+}

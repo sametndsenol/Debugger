@@ -1,0 +1,96 @@
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { join, dirname } from "node:path";
+import { homedir } from "node:os";
+
+/**
+ * Three-tier license model the desktop app gates behind:
+ *
+ *   free → live debug (unlimited events, all vendors parsed + grouped).
+ *   pro  → free + CSV export, expectation YAML/JSON export.
+ *   ai   → pro + spec-doc comparison ("upload my GTM/Analytics spec, tell
+ *           me which events fired wrong").
+ *
+ * The license file lives at `~/.analytics-test/license.json` and is plain
+ * text — this is a soft gate, not DRM. The point is to make the value of
+ * each tier explicit to the user, not to stop a determined editor. A
+ * signed-key flow can be layered on later without touching the consumers
+ * of this module (the tier comparator is the only thing they read).
+ */
+
+export type LicenseTier = "free" | "pro" | "ai";
+
+export type LicenseInfo = {
+  tier: LicenseTier;
+  email?: string;
+  key?: string;
+  issuedAt?: string;
+  source: "file" | "default";
+};
+
+const TIER_ORDER: Record<LicenseTier, number> = { free: 0, pro: 1, ai: 2 };
+
+export function licenseDir(): string {
+  return join(homedir(), ".analytics-test");
+}
+
+export function licenseFile(): string {
+  return join(licenseDir(), "license.json");
+}
+
+export async function readLicense(): Promise<LicenseInfo> {
+  // Env override for CI / tests / users who manage licensing externally.
+  // Takes precedence over the on-disk file so a one-shot run can downgrade
+  // or upgrade without touching the user's saved license.
+  const envTier = process.env.ANALYTICS_TEST_LICENSE_TIER;
+  if (envTier === "free" || envTier === "pro" || envTier === "ai") {
+    return { tier: envTier, source: "file" };
+  }
+  try {
+    const buf = await readFile(licenseFile(), "utf8");
+    const parsed = JSON.parse(buf) as Partial<LicenseInfo>;
+    const tier = normalizeTier(parsed.tier);
+    return {
+      tier,
+      email: typeof parsed.email === "string" ? parsed.email : undefined,
+      key: typeof parsed.key === "string" ? parsed.key : undefined,
+      issuedAt: typeof parsed.issuedAt === "string" ? parsed.issuedAt : undefined,
+      source: "file"
+    };
+  } catch {
+    return { tier: "free", source: "default" };
+  }
+}
+
+export async function writeLicense(info: Omit<LicenseInfo, "source">): Promise<void> {
+  await mkdir(dirname(licenseFile()), { recursive: true });
+  const payload = {
+    tier: normalizeTier(info.tier),
+    email: info.email,
+    key: info.key,
+    issuedAt: info.issuedAt ?? new Date().toISOString()
+  };
+  await writeFile(licenseFile(), JSON.stringify(payload, null, 2) + "\n", "utf8");
+}
+
+export async function clearLicense(): Promise<void> {
+  try {
+    await writeFile(licenseFile(), JSON.stringify({ tier: "free" }, null, 2) + "\n", "utf8");
+  } catch {
+    /* ignore */
+  }
+}
+
+export function meetsTier(current: LicenseTier, required: LicenseTier): boolean {
+  return TIER_ORDER[current] >= TIER_ORDER[required];
+}
+
+export function tierLabel(t: LicenseTier): string {
+  if (t === "ai") return "AI";
+  if (t === "pro") return "Pro";
+  return "Free";
+}
+
+function normalizeTier(raw: unknown): LicenseTier {
+  if (raw === "ai" || raw === "pro" || raw === "free") return raw;
+  return "free";
+}

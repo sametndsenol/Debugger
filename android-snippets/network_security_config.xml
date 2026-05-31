@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Drop this file at: app/src/debug/res/xml/network_security_config.xml
+
+  And reference it from your debug AndroidManifest.xml:
+
+  <application
+      android:networkSecurityConfig="@xml/network_security_config"
+      ...>
+  </application>
+
+  This grants the mitmproxy user-installed CA cert trust ONLY in debug builds,
+  so analytics-test can decrypt HTTPS traffic from Firebase / Adjust SDKs.
+
+  IMPORTANT: do NOT bundle this config into production builds.
+-->
+<network-security-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+            <certificates src="system" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

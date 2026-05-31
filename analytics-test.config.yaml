@@ -1,0 +1,39 @@
+proxy:
+  host: "127.0.0.1"
+  port: 8080
+  captureTimeoutSeconds: 60
+  captureGracePeriodSeconds: 5
+
+android:
+  packageName: "com.company.app"
+  clearAppDataBeforeRun: true
+  installBeforeRun: true
+  setProxyAutomatically: true
+  emulatorHostAlias: "10.0.2.2"
+  # serial: "emulator-5554"   # uncomment to pin a specific device
+
+runner:
+  type: "maestro"
+  maestroBinary: "maestro"
+  extraArgs: []
+
+capture:
+  vendors:
+    - firebase
+    - ga4
+    - adjust
+  includeUnknownRequests: false
+  extraHosts: []
+  logcatTag: "ANALYTICS_TEST"
+
+reports:
+  outputDir: "./reports"
+  html: true
+  json: true
+  raw: true
+
+setup:
+  webPort: 9080            # local guided-setup web UI port
+  bindHost: "0.0.0.0"      # bind on all interfaces so the phone on LAN can reach it
+  deepLinkScheme: "analytics-test"   # scheme used for the Android deep link
+  openBrowser: false       # set true to auto-open the setup page locally

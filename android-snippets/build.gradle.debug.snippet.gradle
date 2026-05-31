@@ -1,0 +1,21 @@
+// Add to app/build.gradle (or app/build.gradle.kts equivalent).
+// Keeps DebugAnalyticsAdapter, AnalyticsTestDebugActivity, and the debug
+// network-security-config in the debug source set only.
+
+android {
+    buildTypes {
+        debug {
+            // Optional: distinct applicationId suffix so you can keep the
+            // production build installed at the same time as the test build.
+            applicationIdSuffix ".debug"
+        }
+    }
+
+    sourceSets {
+        debug {
+            java.srcDirs += 'src/debug/java'
+            res.srcDirs += 'src/debug/res'
+            manifest.srcFile 'src/debug/AndroidManifest.xml'
+        }
+    }
+}

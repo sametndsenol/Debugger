@@ -1,0 +1,261 @@
+import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { createReadStream } from "node:fs";
+import { stat, writeFile, mkdir, open } from "node:fs/promises";
+import { dirname } from "node:path";
+import { nanoid } from "nanoid";
+import { MitmproxyRunner } from "../proxy/mitmproxy-runner.js";
+import type { Vendor } from "../config/schema.js";
+import { detectVendor } from "../normalizers/endpoints.js";
+import { normalizeRequest } from "../normalizers/normalize.js";
+import type { CapturedRequest, NormalizedEvent } from "../normalizers/normalized-event.js";
+
+/**
+ * Build a minimal NormalizedEvent for a request whose host isn't in our
+ * vendor endpoint table. The "Other / debug" tab in the live page shows
+ * these so the user can still see what an unknown SDK is doing.
+ */
+function buildUnknownEvent(rec: CapturedRequest): NormalizedEvent {
+  return {
+    id: nanoid(8),
+    vendor: "unknown",
+    event: rec.host ?? "unknown",
+    timestamp: rec.capturedAt,
+    receivedAt: rec.capturedAt,
+    params: {
+      method: rec.method,
+      path: rec.path ?? "",
+      contentType: rec.headers["content-type"] ?? rec.headers["Content-Type"] ?? "",
+      bodyBytes: rec.bodyBase64 ? Buffer.from(rec.bodyBase64, "base64").length : 0
+    },
+    raw: {
+      method: rec.method,
+      url: rec.url,
+      host: rec.host,
+      path: rec.path,
+      headers: rec.headers,
+      bodyBase64: rec.bodyBase64
+    },
+    source: "proxy"
+  };
+}
+
+export type ProxyStatus = {
+  running: boolean;
+  host: string;
+  port: number;
+  capturedFile: string;
+  capturedCount: number;
+  lastEvent?: {
+    vendor: string;
+    event: string;
+    receivedAt: string;
+  };
+  uptimeMs: number;
+};
+
+export type ProxyManagerOptions = {
+  host: string;
+  port: number;
+  capturedFile: string;
+  logFile: string;
+  vendors: Vendor[];
+  extraHosts: string[];
+  /** Override the mitmproxy addon path. Required when running inside
+   *  Electron asar — the script must live on a real filesystem path. */
+  scriptPath?: string;
+  /** Override the mitmdump binary path. Required when shipping a portable
+   *  Python alongside the app (not used yet, kept for future). */
+  mitmdumpBinary?: string;
+  /** Forward to mitmdump: capture every request, not just the configured
+   *  analytics hosts. Use for SDK host discovery. */
+  captureAll?: boolean;
+};
+
+/**
+ * Owns the mitmproxy process for the setup wizard and the standalone
+ * `proxy start` CLI. Tails the JSONL capture file to expose a live
+ * captured-count and the most recent vendor event.
+ */
+export class ProxyManager {
+  private readonly opts: ProxyManagerOptions;
+  private runner: MitmproxyRunner | null = null;
+  private capturedCount = 0;
+  private lastEvent: ProxyStatus["lastEvent"];
+  private startedAt = 0;
+  private tailStop: (() => Promise<void>) | null = null;
+  // Rolling buffer of normalized events. Live debug pages tail this; older
+  // events get dropped when the buffer fills. Configurable, defaults 2000.
+  private readonly liveBuffer: NormalizedEvent[] = [];
+  private readonly liveBufferMax = 2000;
+
+  constructor(opts: ProxyManagerOptions) {
+    this.opts = opts;
+  }
+
+  isRunning(): boolean {
+    return this.runner !== null;
+  }
+
+  async start(): Promise<void> {
+    if (this.runner) return;
+    await mkdir(dirname(this.opts.capturedFile), { recursive: true });
+    await mkdir(dirname(this.opts.logFile), { recursive: true });
+    await writeFile(this.opts.capturedFile, "", "utf8");
+
+    this.runner = new MitmproxyRunner({
+      host: this.opts.host,
+      port: this.opts.port,
+      outputFile: this.opts.capturedFile,
+      logFile: this.opts.logFile,
+      vendors: this.opts.vendors,
+      extraHosts: this.opts.extraHosts,
+      scriptPath: this.opts.scriptPath,
+      binary: this.opts.mitmdumpBinary,
+      captureAll: this.opts.captureAll
+    });
+    await this.runner.start();
+    this.startedAt = Date.now();
+    this.capturedCount = 0;
+    this.lastEvent = undefined;
+    this.tailStop = await tailJsonl(this.opts.capturedFile, (rec) => this.onRecord(rec));
+  }
+
+  async stop(): Promise<void> {
+    const runner = this.runner;
+    const stop = this.tailStop;
+    this.runner = null;
+    this.tailStop = null;
+    if (stop) await stop();
+    if (runner) await runner.stop();
+  }
+
+  status(): ProxyStatus {
+    return {
+      running: this.runner !== null,
+      host: this.opts.host,
+      port: this.opts.port,
+      capturedFile: resolve(this.opts.capturedFile),
+      capturedCount: this.capturedCount,
+      lastEvent: this.lastEvent,
+      uptimeMs: this.runner ? Date.now() - this.startedAt : 0
+    };
+  }
+
+  private onRecord(rec: CapturedRequest): void {
+    this.capturedCount += 1;
+    const vendor = detectVendor(rec.url);
+    if (vendor === "unknown") {
+      // captureAll mode (or hosts unknown to our vendor map): surface as
+      // a single "unknown" event so the Other tab can show the request
+      // even though we don't have a normalizer for it.
+      this.pushLive(buildUnknownEvent(rec));
+      return;
+    }
+    const events = normalizeRequest(rec);
+    for (const evt of events) {
+      this.pushLive(evt);
+    }
+    const first = events[0];
+    if (first) {
+      this.lastEvent = {
+        vendor: first.vendor,
+        event: first.event,
+        receivedAt: first.receivedAt
+      };
+    }
+  }
+
+  private pushLive(evt: NormalizedEvent): void {
+    this.liveBuffer.push(evt);
+    if (this.liveBuffer.length > this.liveBufferMax) {
+      this.liveBuffer.splice(0, this.liveBuffer.length - this.liveBufferMax);
+    }
+  }
+
+  /**
+   * Return events from the in-memory rolling buffer. Newest first.
+   * Filter by vendor(s) and/or only events received after `since` (ISO 8601).
+   * Live debug pages poll this every 2-3s; backend keeps last ~2000 events.
+   */
+  recentEvents(filter: { vendors?: readonly string[]; since?: string; limit?: number } = {}): NormalizedEvent[] {
+    // Accept any vendor strings (config Vendor doesn't include "unknown"
+    // but the normalized event union does). Filtering is by string equality
+    // either way.
+    const vendors = filter.vendors && filter.vendors.length > 0 ? new Set<string>(filter.vendors) : null;
+    const since = filter.since ? Date.parse(filter.since) : NaN;
+    const limit = filter.limit ?? 200;
+    const out: NormalizedEvent[] = [];
+    // Walk newest -> oldest so we can stop once `limit` is reached.
+    for (let i = this.liveBuffer.length - 1; i >= 0; i--) {
+      const evt = this.liveBuffer[i]!;
+      if (vendors && !vendors.has(evt.vendor)) continue;
+      if (!Number.isNaN(since) && Date.parse(evt.receivedAt) <= since) continue;
+      out.push(evt);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /** Total events in the rolling buffer (post-vendor-detection). */
+  liveBufferSize(): number {
+    return this.liveBuffer.length;
+  }
+
+  /** Wipe the in-memory rolling buffer. Captured JSONL on disk is untouched. */
+  clearLiveBuffer(): void {
+    this.liveBuffer.length = 0;
+  }
+}
+
+/**
+ * Follows a JSONL file for newly appended records.
+ * Polls fs.stat for size growth; on growth, reads from the previous offset.
+ * This is a real implementation (no inotify dep needed) that works on Windows.
+ */
+async function tailJsonl(
+  path: string,
+  onRecord: (rec: CapturedRequest) => void
+): Promise<() => Promise<void>> {
+  let stopped = false;
+  let offset = 0;
+  const interval = setInterval(() => {
+    if (stopped) return;
+    void readNew();
+  }, 250);
+
+  async function readNew(): Promise<void> {
+    try {
+      const st = await stat(path);
+      if (st.size <= offset) return;
+      const fd = await open(path, "r");
+      try {
+        const stream = fd.createReadStream({ start: offset, end: st.size - 1, autoClose: false });
+        const rl = createInterface({ input: stream, crlfDelay: Infinity });
+        for await (const line of rl) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            onRecord(JSON.parse(trimmed) as CapturedRequest);
+          } catch {
+            /* malformed line — skip */
+          }
+        }
+        offset = st.size;
+      } finally {
+        await fd.close();
+      }
+    } catch {
+      /* file not yet present or transient I/O — ignore until next tick */
+    }
+  }
+
+  return async () => {
+    stopped = true;
+    clearInterval(interval);
+  };
+}
+
+// keep import used so createReadStream is in the build graph for the rare
+// fallback paths that still want a streaming reader.
+export { createReadStream };

@@ -1,0 +1,22 @@
+# OpenSSL config for generating a branded mitmproxy-compatible CA cert.
+#
+# Mirrors HTTPToolkit's CA recipe: RSA 2048, 10-year validity, all required
+# X509v3 extensions — BUT critically does NOT set extendedKeyUsage on the
+# CA cert. mitmproxy's default generator wrongly adds EKU=serverAuth to the
+# CA cert, which trips stricter app-side cert validators (Defacto, Trendyol,
+# many Akamai/Cloudflare-fronted apps) into rejecting the chain.
+[ req ]
+distinguished_name = req_distinguished_name
+x509_extensions    = v3_ca
+prompt             = no
+
+[ req_distinguished_name ]
+C  = XX
+O  = Analytics Test
+CN = Analytics Test CA
+
+[ v3_ca ]
+basicConstraints       = critical, CA:TRUE
+keyUsage               = critical, keyCertSign, cRLSign, digitalSignature
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid:always

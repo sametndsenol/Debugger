@@ -1,0 +1,53 @@
+appId: dev.analyticstest.app
+productName: Analytics Test
+copyright: Copyright (c) 2026
+asar: true
+
+directories:
+  buildResources: electron/resources
+  output: dist-installer
+
+# Bundle: compiled TS + electron shell + templates + the mitmproxy addon.
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - templates/**/*
+  - package.json
+  - node_modules/**/*
+  - "!**/.DS_Store"
+  - "!**/*.map"
+  - "!**/*.ts"
+
+# mitmdump reads the capture script from a real filesystem path, not from
+# inside the asar archive. Ship it as an extra resource so it remains a
+# normal file on disk after install.
+extraResources:
+  - from: src/proxy/capture-script.py
+    to: capture-script.py
+  - from: templates
+    to: templates
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  # Optional icon — drop your own at electron/resources/icon.ico
+  # icon: electron/resources/icon.ico
+  artifactName: "${productName}-${version}-${arch}.${ext}"
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Analytics Test
+  uninstallDisplayName: "Analytics Test ${version}"
+
+portable:
+  artifactName: "${productName}-${version}-portable.${ext}"
+
+# Signing left intentionally empty. To sign later, set CSC_LINK / CSC_KEY_PASSWORD
+# env vars in CI — electron-builder picks them up automatically.

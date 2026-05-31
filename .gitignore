@@ -1,0 +1,41 @@
+node_modules/
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+
+reports/*
+!reports/.gitkeep
+
+apps/*
+!apps/.gitkeep
+
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local Claude Code settings — contains machine-local permissions/keys, never commit
+.claude/
+
+# Electron / installer build outputs (regenerated; dist-installer is ~400MB)
+dist-electron/
+dist-installer/
+win-unpacked/
+*.blockmap
+*.exe
+*.dmg
+*.zip
+*.7z
+
+# Secrets / local env — never commit
+.env
+.env.*
+credentials*.json
+*service-account*.json
+ai-settings.json
+license.json
+
+# Scratch / temp
+tmp-*
+*.tmp

@@ -1,0 +1,25 @@
+flow: example-login
+timeoutSeconds: 30
+
+expect:
+  - id: firebase-login-success
+    vendor: firebase
+    event: login_success
+    withinSeconds: 20
+    params:
+      method:
+        required: true
+        equals: email
+      user_id:
+        required: true
+        type: string
+
+  - id: adjust-login
+    vendor: adjust
+    event: event:LOGIN_TOKEN_HERE
+    withinSeconds: 20
+    token:
+      equals: LOGIN_TOKEN_HERE
+    params:
+      currency:
+        required: false

@@ -1,0 +1,755 @@
+import { layout } from "./styles.js";
+
+const LIVE_SCRIPT = `
+const state = {
+  vendorsByTab: {
+    analytics: ['firebase', 'ga4'],
+    adjust:    ['adjust'],
+    appsflyer: ['appsflyer'],
+    facebook:  ['facebook'],
+    tiktok:    ['tiktok'],
+    insider:   ['insider'],
+    amplitude: ['amplitude'],
+    other:     ['unknown']
+  },
+  activeTab: 'analytics',
+  events: [],         // newest first, capped at 500 client-side
+  selectedId: null,
+  lastSeen: null,
+  paused: false,
+  search: '',
+  soundEnabled: false,
+  lastCount: 0,
+  velocityBuckets: Array(30).fill(0)
+};
+
+function $(id) { return document.getElementById(id); }
+
+function activeVendors() {
+  return state.vendorsByTab[state.activeTab];
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  state.events = [];
+  state.lastSeen = null;
+  state.selectedId = null;
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  render();
+  void poll();
+}
+
+async function poll() {
+  if (state.paused) return;
+  const vendors = activeVendors().join(',');
+  const url = '/api/live/events?vendors=' + encodeURIComponent(vendors) +
+              '&limit=200' +
+              (state.lastSeen ? '&since=' + encodeURIComponent(state.lastSeen) : '');
+  try {
+    const r = await fetch(url, { cache: 'no-store' });
+    const d = await r.json();
+    if (Array.isArray(d.events) && d.events.length > 0) {
+      // Audio Chime on new event
+      if (state.lastSeen && state.soundEnabled) {
+        playBeep();
+      }
+
+      // Add a 'new-arrival' flag to newly received events for entrance animations
+      const animatedEvents = d.events.map(ev => ({ ...ev, isNew: true }));
+
+      // Prepends new events and caps at 500
+      state.events = animatedEvents.concat(state.events).slice(0, 500);
+      
+      const newest = state.events[0];
+      if (newest && newest.receivedAt) state.lastSeen = newest.receivedAt;
+      
+      render();
+
+      // Clear the isNew flag shortly after rendering to prevent animation repeating
+      setTimeout(() => {
+        state.events.forEach(ev => ev.isNew = false);
+      }, 500);
+    } else if (state.events.length === 0) {
+      render();
+    }
+  } catch (e) {
+    console.warn('poll failed', e);
+  }
+}
+
+// Synth beep using Web Audio API
+function playBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(600, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(300, ctx.currentTime + 0.12);
+    
+    gain.gain.setValueAtTime(0.04, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.12);
+    
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.12);
+  } catch(e) {
+    console.warn('Audio context blocked or unsupported', e);
+  }
+}
+
+function matchesSearch(evt) {
+  if (!state.search) return true;
+  const q = state.search.toLowerCase();
+  if (evt.event && evt.event.toLowerCase().includes(q)) return true;
+  if (evt.vendor && evt.vendor.toLowerCase().includes(q)) return true;
+  try {
+    if (JSON.stringify(evt.params).toLowerCase().includes(q)) return true;
+  } catch (e) { /* skip */ }
+  return false;
+}
+
+// Custom JSON syntax highlighter
+function highlightJson(jsonObj) {
+  const jsonStr = JSON.stringify(jsonObj, null, 2);
+  return jsonStr.replace(/("(\\\\u[a-zA-Z0-9]{4}|\\\\[^u]|[^\\\\"])*"(\\s*:)?|\\b(true|false|null)\\b|-?\\d+(?:\\.\\d*)?(?:[eE][+-]?\\d+)?)/g, function (match) {
+    let cls = 'number';
+    if (/^"/.test(match)) {
+      if (/:$/.test(match)) {
+        cls = 'key';
+        return '<span class="hl-' + cls + '">' + match.replace(/:$/, '') + '</span>:';
+      } else {
+        cls = 'string';
+      }
+    } else if (/true|false/.test(match)) {
+      cls = 'boolean';
+    } else if (/null/.test(match)) {
+      cls = 'null';
+    }
+    return '<span class="hl-' + cls + '">' + match + '</span>';
+  });
+}
+
+// --- Parameter grouping (per vendor) -------------------------------------
+// Splits a flat params bag into ordered semantic sections so the detail
+// panel reads like a data-person spec sheet, not a JSON dump.
+
+const FIREBASE_ECOM_KEYS = new Set([
+  'items','currency','value','transaction_id','affiliation','tax','shipping','coupon',
+  'payment_type','shipping_tier','item_list_id','item_list_name',
+  'referrer_item_list_id','referrer_item_list_name',
+  'promotion_id','promotion_name','creative_name','creative_slot',
+  'location_id','index','quantity'
+]);
+const FIREBASE_SCREEN_KEYS = new Set([
+  'screen_name','screen_class','_sn','_sc','_pn','_pc'
+]);
+
+const ADJUST_REVENUE_KEYS = new Set([
+  'revenue','currency','event_token','token','partner_params_parsed','callback_params','partner_params','event_count'
+]);
+const ADJUST_IDENTITY_KEYS = new Set([
+  'gps_adid','idfa','idfv','android_uuid','web_uuid','adid','android_id','imei','persistent_ios_uuid','attribution_id','google_ad_id'
+]);
+const ADJUST_DEVICE_KEYS = new Set([
+  'os_name','os_version','os_build','device_name','device_type','device_manufacturer',
+  'package_name','app_version','app_version_short','app_token','bundle_id',
+  'country','language','region','environment','sdk_version','platform',
+  'cpu_type','display_width','display_height','hardware_name','tracking_enabled','timezone'
+]);
+function isAdjustTimestampKey(k) {
+  return k.endsWith('_at') || k.startsWith('session_') || k === 'last_interval' || k === 'time_spent' || k === 'queue_size';
+}
+
+function groupParams(vendor, params) {
+  const remaining = Object.assign({}, params || {});
+  const groups = [];
+  function pull(predicate) {
+    const out = {};
+    for (const k of Object.keys(remaining)) {
+      if (predicate(k)) { out[k] = remaining[k]; delete remaining[k]; }
+    }
+    return out;
+  }
+  function push(title, icon, entries, opts) {
+    if (Object.keys(entries).length === 0) return;
+    groups.push({ title: title, icon: icon, entries: entries,
+      highlight: !!(opts && opts.highlight), collapsed: !!(opts && opts.collapsed) });
+  }
+
+  if (vendor === 'firebase' || vendor === 'ga4') {
+    const ecom    = pull(function(k){ return FIREBASE_ECOM_KEYS.has(k); });
+    const user    = pull(function(k){ return k === '_uid' || k.indexOf('cd_') === 0 || k.indexOf('user_') === 0; });
+    const screen  = pull(function(k){ return FIREBASE_SCREEN_KEYS.has(k); });
+    const internals = pull(function(k){ return k.charAt(0) === '_'; });
+    push('Ecommerce',       '🛒', ecom,      { highlight: true });
+    push('User Properties', '👤', user);
+    push('Screen / Context','📺', screen);
+    push('Other',           '📦', remaining);
+    push('SDK Internals',   '🔧', internals, { collapsed: true });
+    return groups;
+  }
+
+  if (vendor === 'adjust') {
+    const revenue    = pull(function(k){ return ADJUST_REVENUE_KEYS.has(k); });
+    const identity   = pull(function(k){ return ADJUST_IDENTITY_KEYS.has(k); });
+    const device     = pull(function(k){ return ADJUST_DEVICE_KEYS.has(k); });
+    const timestamps = pull(isAdjustTimestampKey);
+    push('Revenue / Event', '🛒', revenue, { highlight: true });
+    push('Identity',        '👤', identity);
+    push('Device & App',    '📱', device);
+    push('Other',           '📦', remaining);
+    push('Timestamps',      '⏱️', timestamps, { collapsed: true });
+    return groups;
+  }
+
+  if (vendor === 'facebook') {
+    const ecom = pull(function(k){
+      return k === '_valueToSum' || k === 'fb_currency' || k === 'currency' ||
+             k === 'fb_content_type' || k === 'fb_content_id' || k === 'fb_content' ||
+             k === 'fb_num_items' || k === 'fb_order_id' || k === 'fb_description' ||
+             k === 'value_to_sum' || k === 'content_type' || k === 'content_id';
+    });
+    const identity = pull(function(k){
+      return k === 'advertiser_id' || k === 'anon_id' || k === 'app_user_id' ||
+             k === 'attribution' || k === 'advertiser_tracking_enabled' ||
+             k === 'application_tracking_enabled' || k === 'limit_event_usage';
+    });
+    const device = pull(function(k){
+      return k === 'extinfo' || k === 'bundle_short_version' || k === 'bundle_id' ||
+             k === 'platform' || k === 'sdk_version' || k === 'os' || k === 'device';
+    });
+    const meta = pull(function(k){
+      return k === 'event' || k === 'event_log_em' || k === 'event_log_ec' ||
+             k === 'access_token' || k === 'format' || k === 'sdk' || k === 'endpoint_path' ||
+             k === 'kind' || k === 'note' || k === 'decoded' || k === 'body_bytes' ||
+             k === 'content_encoding' || k === 'content_type';
+    });
+    push('Revenue / Event', '🛒', ecom, { highlight: true });
+    push('Identity',        '👤', identity);
+    push('Device & App',    '📱', device);
+    push('Other',           '📦', remaining);
+    push('SDK Meta',        '🔧', meta, { collapsed: true });
+    return groups;
+  }
+
+  if (vendor === 'appsflyer') {
+    const ecom = pull(function(k){
+      return k === 'af_revenue' || k === 'revenue' || k === 'af_currency' || k === 'currency' ||
+             k === 'af_price' || k === 'price' || k === 'af_quantity' || k === 'quantity' ||
+             k === 'af_content_id' || k === 'af_content_type' || k === 'af_content' ||
+             k === 'af_order_id' || k === 'af_receipt_id' || k === 'af_coupon_code' ||
+             k === 'af_tax' || k === 'af_shipping' || k === 'af_param_1' || k === 'af_param_2';
+    });
+    const identity = pull(function(k){
+      return k === 'uid' || k === 'appsflyerUID' || k === 'appsflyer_uid' || k === 'idfa' ||
+             k === 'idfv' || k === 'advertisingId' || k === 'android_id' || k === 'cuid' ||
+             k === 'customerUserId' || k === 'customer_user_id' || k === 'imei' ||
+             k === 'appsflyerKey' || k === 'app_id' || k === 'appid' || k === 'devkey';
+    });
+    const device = pull(function(k){
+      return k === 'device_data' || k === 'deviceData' || k === 'model' || k === 'brand' ||
+             k === 'manufacturer' || k === 'sdk' || k === 'sdk_version' || k === 'platform' ||
+             k === 'platformextension' || k === 'lang' || k === 'lang_code' || k === 'country' ||
+             k === 'carrier' || k === 'operator' || k === 'network' || k === 'firstLaunchDate' ||
+             k === 'appVersionName' || k === 'app_version_code' || k === 'app_version' ||
+             k === 'operator_carrier' || k === 'cpu_abi' || k === 'screen_size';
+    });
+    const timestamps = pull(function(k){
+      return k === 'eventTime' || k === 'event_time' || k === 'timestamp' ||
+             k === 'installTime' || k === 'install_time' || k === 'firstLaunchDate' ||
+             k === 'sessionStartTime' || k.endsWith('_at');
+    });
+    const meta = pull(function(k){
+      return k === 'af_events_api' || k === 'af_v' || k === 'af_v2' || k === 'event_session' ||
+             k === 'session_id' || k === 'counter' || k === 'iaecounter' || k === 'launch_counter' ||
+             k === 'endpoint_path' || k === 'decoded' || k === 'body_bytes';
+    });
+    push('Revenue / Event', '🛒', ecom, { highlight: true });
+    push('Identity',        '👤', identity);
+    push('Device & App',    '📱', device);
+    push('Other',           '📦', remaining);
+    push('Timestamps',      '⏱️', timestamps, { collapsed: true });
+    push('SDK Meta',        '🔧', meta, { collapsed: true });
+    return groups;
+  }
+
+  if (vendor === 'tiktok') {
+    const ecom = pull(function(k){
+      return k === 'value' || k === 'currency' || k === 'price' || k === 'quantity' ||
+             k === 'content_id' || k === 'content_type' || k === 'content_name' ||
+             k === 'content_category' || k === 'order_id' || k === 'contents' || k === 'description';
+    });
+    const identity = pull(function(k){
+      return k === 'idfa' || k === 'idfv' || k === 'gaid' || k === 'advertising_id' ||
+             k === 'external_id' || k === 'anonymous_id' || k === 'app_id' || k === 'access_token';
+    });
+    const device = pull(function(k){
+      return k === 'platform' || k === 'os' || k === 'os_version' || k === 'device_model' ||
+             k === 'device_brand' || k === 'app_version' || k === 'sdk_version' ||
+             k === 'country' || k === 'language' || k === 'timezone';
+    });
+    push('Revenue / Event', '🛒', ecom, { highlight: true });
+    push('Identity',        '👤', identity);
+    push('Device & App',    '📱', device);
+    push('Other',           '📦', remaining);
+    return groups;
+  }
+
+  if (vendor === 'amplitude') {
+    const ecom = pull(function(k){
+      return k === 'revenue' || k === '$revenue' || k === 'price' || k === 'quantity' ||
+             k === 'productId' || k === 'revenueType' || k === 'currency' || k === '$currency' ||
+             k === 'value' || k === 'order_id' || k === 'product_id';
+    });
+    const userprops = pull(function(k){ return k === 'user_properties'; });
+    const meta = pull(function(k){
+      return k === 'session_id' || k === 'event_id' || k === 'insert_id' || k === 'library' ||
+             k === 'sequence_number' || k === 'endpoint_path' || k === 'decoded' || k === 'body_bytes';
+    });
+    push('Revenue / Event', '🛒', ecom, { highlight: true });
+    push('User Properties', '👤', userprops);
+    push('Event Properties','📦', remaining);
+    push('SDK Meta',        '🔧', meta, { collapsed: true });
+    return groups;
+  }
+
+  if (vendor === 'insider') {
+    const ecom = pull(function(k){
+      return k === 'amount' || k === 'revenue' || k === 'currency' || k === 'currency_code' ||
+             k === 'unit_price' || k === 'unit_sale_price' || k === 'price' || k === 'total' ||
+             k === 'quantity' || k === 'product_id' || k === 'product_name' || k === 'taxonomy' ||
+             k === 'event_group_id' || k === 'order_id' || k === 'cart' || k === 'products';
+    });
+    const identity = pull(function(k){
+      return k === 'uuid' || k === 'insider_id' || k === 'identifiers' || k === 'udid' ||
+             k === 'ios_ifa' || k === 'ios_ifv' || k === 'gaid' || k === 'android_id' ||
+             k === 'advertising_id' || k === 'idfa' || k === 'user_id' || k === 'email' ||
+             k === 'phone_number' || k === 'custom';
+    });
+    const device = pull(function(k){
+      return k === 'platform' || k === 'os' || k === 'os_name' || k === 'os_version' ||
+             k === 'device' || k === 'device_model' || k === 'model' || k === 'brand' ||
+             k === 'carrier' || k === 'locale' || k === 'language' || k === 'timezone' ||
+             k === 'app_version' || k === 'sdk_version' || k === 'app_name';
+    });
+    push('Revenue / Event', '🛒', ecom, { highlight: true });
+    push('Identity',        '👤', identity);
+    push('Device & App',    '📱', device);
+    push('Other',           '📦', remaining);
+    return groups;
+  }
+
+  if (vendor === 'unknown') {
+    const meta = pull(function(k){
+      return k === 'method' || k === 'path' || k === 'contentType' || k === 'bodyBytes';
+    });
+    push('Request Meta',    '🔧', meta);
+    push('Other',           '📦', remaining);
+    return groups;
+  }
+
+  push('Parameters', '📦', remaining);
+  return groups;
+}
+
+function renderValueCell(val) {
+  if (val == null) return '<span class="hl-null">null</span>';
+  if (Array.isArray(val) || typeof val === 'object') return '<pre class="json-pre">' + highlightJson(val) + '</pre>';
+  if (typeof val === 'string') return '<span class="hl-string">"' + escapeHtml(val) + '"</span>';
+  if (typeof val === 'number') return '<span class="hl-number">' + val + '</span>';
+  if (typeof val === 'boolean') return '<span class="hl-boolean">' + val + '</span>';
+  return escapeHtml(String(val));
+}
+
+function renderItemsArray(items) {
+  if (!Array.isArray(items)) return renderValueCell(items);
+  return '<div class="items-list">' + items.map(function (it, idx) {
+    if (!it || typeof it !== 'object') return '<div class="item-card">' + renderValueCell(it) + '</div>';
+    const head = (it.item_id || it.item_name)
+      ? '<span class="item-head-id">' + escapeHtml(String(it.item_id || '')) + '</span>' +
+        (it.item_name ? ' <span class="item-head-name">' + escapeHtml(String(it.item_name)) + '</span>' : '')
+      : '<span class="item-head-id">item ' + (idx + 1) + '</span>';
+    const rows = Object.entries(it).map(function (kv) {
+      return '<tr><td><code>' + escapeHtml(kv[0]) + '</code></td><td>' + renderValueCell(kv[1]) + '</td></tr>';
+    }).join('');
+    return '<details class="item-card" open>' +
+      '<summary><span class="item-idx">#' + (idx + 1) + '</span> ' + head + '</summary>' +
+      '<table class="param-table"><tbody>' + rows + '</tbody></table>' +
+    '</details>';
+  }).join('') + '</div>';
+}
+
+function renderGroup(group) {
+  const count = Object.keys(group.entries).length;
+  const rows = Object.entries(group.entries).map(function (kv) {
+    const key = kv[0];
+    const val = kv[1];
+    if (key === 'items' && Array.isArray(val)) {
+      return '<tr class="row-items"><td colspan="2">' +
+        '<div class="row-items-label">items <span class="badge-count">' + val.length + '</span></div>' +
+        renderItemsArray(val) +
+      '</td></tr>';
+    }
+    return '<tr><td><code>' + escapeHtml(key) + '</code></td><td>' + renderValueCell(val) + '</td></tr>';
+  }).join('');
+  return '<details class="param-group' + (group.highlight ? ' highlight' : '') + '"' +
+    (group.collapsed ? '' : ' open') + '>' +
+    '<summary><span class="group-icon">' + group.icon + '</span>' +
+      '<span class="group-title">' + escapeHtml(group.title) + '</span>' +
+      '<span class="badge-count">' + count + '</span>' +
+    '</summary>' +
+    '<table class="param-table"><tbody>' + rows + '</tbody></table>' +
+  '</details>';
+}
+
+function render() {
+  const list = $('event-list');
+  const filtered = state.events.filter(matchesSearch);
+  const counts = state.events.reduce(function (acc, e) {
+    acc[e.event] = (acc[e.event] || 0) + 1;
+    return acc;
+  }, {});
+  
+  $('event-count').textContent = String(state.events.length);
+  $('event-unique').textContent = String(Object.keys(counts).length);
+
+  if (filtered.length === 0) {
+    list.innerHTML = '<li class="pill idle" style="margin:20px;">' +
+      (state.events.length === 0
+        ? 'No events yet — start your app and trigger some actions.'
+        : 'No events match the search filter.') +
+      '</li>';
+    $('detail').innerHTML = '<div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; color:var(--text-muted); text-align:center; padding:40px;">' +
+      '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:0.3; margin-bottom:12px;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line></svg>' +
+      '<p>Select an event from the stream to inspect its keys and values.</p></div>';
+    return;
+  }
+
+  list.innerHTML = filtered.map(function (evt) {
+    const isSel = evt.id === state.selectedId;
+    const isNew = evt.isNew ? ' new-arrival' : '';
+    const time = evt.receivedAt ? new Date(evt.receivedAt).toLocaleTimeString() : '';
+    return '<li class="evt' + (isSel ? ' sel' : '') + isNew + '" data-id="' + evt.id + '">' +
+      '<div class="evt-row1">' +
+        '<span class="evt-vendor v-' + evt.vendor + '">' + evt.vendor + '</span>' +
+        '<span class="evt-name">' + evt.event + '</span>' +
+        '<span class="evt-time">' + time + '</span>' +
+      '</div>' +
+      (evt.user && evt.user.id ? '<div class="evt-row2">user_id: <code>' + evt.user.id + '</code></div>' : '') +
+    '</li>';
+  }).join('');
+
+  list.querySelectorAll('li.evt').forEach(function (li) {
+    li.addEventListener('click', function () {
+      state.selectedId = li.dataset.id;
+      render();
+    });
+  });
+
+  if (state.selectedId) {
+    const evt = state.events.find(function (e) { return e.id === state.selectedId; });
+    if (evt) {
+      const groups = groupParams(evt.vendor, evt.params || {});
+      const groupsHtml = groups.map(renderGroup).join('');
+      const totalParams = Object.keys(evt.params || {}).length;
+
+      $('detail').innerHTML =
+        '<div class="kv" style="border-bottom:1px solid rgba(255,255,255,0.05); padding-bottom:16px; margin-bottom:16px;">' +
+          '<div>Vendor</div><div><span class="evt-vendor v-' + evt.vendor + '">' + evt.vendor + '</span></div>' +
+          '<div>Event Name</div><div style="font-size:15px; font-weight:700; color:#fff;">' + escapeHtml(evt.event) + '</div>' +
+          '<div>Received At</div><div>' + (evt.receivedAt ? new Date(evt.receivedAt).toLocaleString() : '') + '</div>' +
+          '<div>Host</div><div><code>' + escapeHtml((evt.raw && evt.raw.host) || '') + '</code></div>' +
+          '<div>Path</div><div><code style="word-break:break-all; color:#93c5fd;">' + escapeHtml((evt.raw && evt.raw.path) || '') + '</code></div>' +
+          (evt.user && evt.user.id ? '<div>User ID</div><div><code>' + escapeHtml(evt.user.id) + '</code></div>' : '') +
+          (evt.revenue && evt.revenue.value != null ? '<div>Revenue</div><div style="color:#34d399; font-weight:600;">' + evt.revenue.value + ' ' + (evt.revenue.currency || '') + '</div>' : '') +
+        '</div>' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; margin-top:18px; margin-bottom:10px;">' +
+          '<h3 style="margin:0; border:0; padding:0; font-size:12px;">Parameters (' + totalParams + ')</h3>' +
+          '<button class="btn secondary" style="padding:4px 8px; font-size:11px;" data-json="' + escapeHtml(JSON.stringify(evt.params)) + '" onclick="copyParams(this)">Copy JSON</button>' +
+        '</div>' +
+        '<div class="param-groups">' + groupsHtml + '</div>';
+    }
+  }
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function togglePause() {
+  state.paused = !state.paused;
+  $('btn-pause').innerHTML = state.paused 
+    ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Resume' 
+    : '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg> Pause';
+  $('btn-pause').className = state.paused ? 'btn' : 'btn secondary';
+  showToast(state.paused ? 'Stream paused' : 'Stream resumed', 'success');
+}
+
+function toggleSound() {
+  state.soundEnabled = !state.soundEnabled;
+  const btn = $('btn-sound');
+  btn.className = state.soundEnabled ? 'btn' : 'btn secondary';
+  btn.innerHTML = state.soundEnabled 
+    ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg> Sound ON' 
+    : '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg> Muted';
+  showToast(state.soundEnabled ? 'Sound alert enabled' : 'Sound alert muted', 'success');
+}
+
+function copyParams(btn) {
+  try {
+    const raw = btn.dataset.json;
+    const parsed = JSON.parse(raw);
+    window.copyText(JSON.stringify(parsed, null, 2), 'Event parameters');
+  } catch (e) {
+    console.warn('Failed to parse params json', e);
+  }
+}
+
+window.clearBuffer = function() {
+  state.events = [];
+  state.selectedId = null;
+  state.lastSeen = null;
+  void fetch('/api/live/clear', { method: 'POST' });
+  render();
+  showToast('Live stream buffer cleared', 'success');
+};
+
+window.exportSample = function() {
+  const vendors = activeVendors().join(',');
+  const url = '/api/live/sample.csv?vendors=' + encodeURIComponent(vendors);
+  // Fetch instead of navigating: a navigation to a 402 would dump a bare
+  // error page with no way back. We download via blob on success and show a
+  // dismissible popup (with a link to /license) when the tier is too low.
+  fetch(url).then(function (res) {
+    if (res.status === 402) {
+      window.showPopup({
+        icon: '🔒',
+        title: 'CSV dışa aktarma Pro gerektirir',
+        message: 'CSV/sheet dışa aktarma Pro lisansında açılır. Lisans sayfasından yükseltebilirsin.',
+        actions: [
+          { label: 'Lisansı Aç', primary: true, href: '/license' },
+          { label: 'Kapat' }
+        ]
+      });
+      return null;
+    }
+    if (!res.ok) {
+      showToast('Dışa aktarma başarısız (' + res.status + ')', 'error');
+      return null;
+    }
+    return res.blob();
+  }).then(function (blob) {
+    if (!blob) return;
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = 'analytics-test-sample-' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(href); }, 2000);
+    showToast('CSV indirildi', 'success');
+  }).catch(function (e) {
+    showToast('Dışa aktarma hatası: ' + e, 'error');
+  });
+};
+
+// Update velocity minimap graph
+function updateMinimap() {
+  const currentCount = state.events.length;
+  // Calculate new events in this interval
+  const countDiff = Math.max(0, currentCount - state.lastCount);
+  state.lastCount = currentCount;
+  
+  // Slide buckets
+  state.velocityBuckets.push(countDiff);
+  state.velocityBuckets.shift();
+  
+  // Render bars
+  const container = $('timeline-minimap');
+  const max = Math.max(3, ...state.velocityBuckets); // scale base
+  
+  if (container) {
+    container.innerHTML = state.velocityBuckets.map(val => {
+      const heightPct = Math.round((val / max) * 100);
+      const isActive = val > 0 ? 'background:var(--primary);' : 'background:rgba(255,255,255,0.06);';
+      return '<div style="flex:1; height:' + heightPct + '%; ' + isActive + ' border-radius:1px; min-width:3px; transition: height 0.3s ease;"></div>';
+    }).join('');
+  }
+  
+  $('minimap-rate').textContent = countDiff + ' events/sec';
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.tab-btn').forEach(function (b) {
+    b.addEventListener('click', function () { switchTab(b.dataset.tab); });
+  });
+  $('btn-pause').addEventListener('click', togglePause);
+  $('btn-clear').addEventListener('click', window.clearBuffer);
+  $('btn-export').addEventListener('click', window.exportSample);
+  $('btn-sound').addEventListener('click', toggleSound);
+  $('search').addEventListener('input', function (e) {
+    state.search = e.target.value;
+    render();
+  });
+  
+  poll();
+  setInterval(poll, 1800);
+  
+  state.lastCount = state.events.length;
+  setInterval(updateMinimap, 1000);
+});
+`;
+
+const LIVE_STYLES = `
+  .tab-bar { display: flex; gap: 4px; margin: 0 0 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 0; }
+  .tab-btn { background: transparent; color: var(--text-muted); border: 0; border-bottom: 2px solid transparent; padding: 10px 14px; border-radius: 0; cursor: pointer; font-size: 13px; font-weight: 500; margin-bottom: -1px; transition: all 0.15s; }
+  .tab-btn:hover { color: #fff; }
+  .tab-btn.active { color: #fff; border-bottom-color: #fff; }
+  
+  .live-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+  .live-toolbar input#search { flex: 1; min-width: 240px; }
+  .live-toolbar .stats { font-size: 12px; color: var(--text-muted); margin-left: auto; white-space: nowrap; font-weight: 500; }
+  
+  .live-grid { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .live-grid { grid-template-columns: 1fr; } }
+  
+  #event-list { list-style: none; padding: 0; margin: 0; max-height: 70vh; min-height: 360px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: 8px; background: #18181b; }
+  
+  /* Clean fade-in for events */
+  @keyframes eventEntrance {
+    from { opacity: 0; transform: translateY(2px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .evt.new-arrival {
+    animation: eventEntrance 0.15s ease-out forwards;
+  }
+  
+  .evt { padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.03); cursor: pointer; transition: background-color 0.1s ease; }
+  .evt:last-child { border-bottom: 0; }
+  .evt:hover { background: rgba(255,255,255,0.02); }
+  .evt.sel { background: rgba(255, 255, 255, 0.04); border-left: 2px solid #ffffff; padding-left: 14px; }
+  
+  .evt-row1 { display: flex; gap: 10px; align-items: center; }
+  .evt-row2 { font-size: 11px; color: var(--text-muted); margin-top: 6px; font-family: 'JetBrains Mono', monospace; word-break: break-all; }
+  
+  .evt-vendor { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; flex-shrink: 0; }
+  .evt-vendor.v-firebase { background: rgba(245, 158, 11, 0.12); color: #fb923c; border: 1px solid rgba(245, 158, 11, 0.25); }
+  .evt-vendor.v-ga4 { background: rgba(59, 130, 246, 0.12); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.25); }
+  .evt-vendor.v-adjust { background: rgba(139, 92, 246, 0.12); color: #a78bfa; border: 1px solid rgba(139, 92, 246, 0.25); }
+  .evt-vendor.v-appsflyer { background: rgba(236, 72, 153, 0.12); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.25); }
+  .evt-vendor.v-facebook { background: rgba(37, 99, 235, 0.12); color: #60a5fa; border: 1px solid rgba(37, 99, 235, 0.25); }
+  .evt-vendor.v-tiktok { background: rgba(0, 242, 234, 0.12); color: #00f2ea; border: 1px solid rgba(0, 242, 234, 0.25); }
+  .evt-vendor.v-insider { background: rgba(250, 204, 21, 0.12); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.25); }
+  .evt-vendor.v-amplitude { background: rgba(20, 184, 166, 0.12); color: #2dd4bf; border: 1px solid rgba(20, 184, 166, 0.25); }
+  .evt-vendor.v-unknown { background: rgba(107, 114, 128, 0.12); color: #9ca3af; border: 1px solid rgba(107, 114, 128, 0.25); }
+  
+  .evt-name { flex: 1; font-weight: 600; font-size: 13px; word-break: break-word; min-width: 0; color: #fff; }
+  .evt-time { font-size: 11px; color: var(--text-muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  
+  #detail { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 20px; max-height: 70vh; min-height: 360px; overflow-y: auto; }
+  #detail h3 { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin: 20px 0 10px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.05); }
+  
+  .param-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+  .param-table td { padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.03); vertical-align: top; word-break: break-all; }
+  .param-table td:first-child { width: 35%; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+  .param-table td:last-child { color: #f3f4f6; }
+  .param-table td code { background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(255,255,255,0.05); padding: 3px 8px; border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; display: inline-block; max-width: 100%; word-break: break-all; white-space: pre-wrap; }
+
+  /* Grouped parameter sections (Ecommerce / User / Screen / Internals …) */
+  .param-groups { display: flex; flex-direction: column; gap: 8px; }
+  .param-group { background: rgba(255,255,255,0.015); border: 1px solid rgba(255,255,255,0.06); border-radius: 6px; overflow: hidden; }
+  .param-group > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #e5e7eb; user-select: none; }
+  .param-group > summary::-webkit-details-marker { display: none; }
+  .param-group > summary::before { content: '▸'; display: inline-block; font-size: 10px; color: var(--text-muted); transition: transform 0.12s ease; width: 10px; }
+  .param-group[open] > summary::before { transform: rotate(90deg); }
+  .param-group > summary:hover { background: rgba(255,255,255,0.03); }
+  .param-group .group-icon { font-size: 13px; }
+  .param-group .group-title { flex: 1; letter-spacing: 0.01em; }
+  .param-group .badge-count { background: rgba(255,255,255,0.06); color: var(--text-muted); padding: 1px 7px; border-radius: 10px; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .param-group.highlight { border-color: rgba(52, 211, 153, 0.25); background: rgba(52, 211, 153, 0.04); }
+  .param-group.highlight > summary { color: #6ee7b7; }
+  .param-group.highlight .badge-count { background: rgba(52, 211, 153, 0.15); color: #6ee7b7; }
+  .param-group > .param-table { border-top: 1px solid rgba(255,255,255,0.05); }
+
+  /* items[] rendered as cards */
+  .row-items > td { padding: 12px !important; background: rgba(0,0,0,0.15); }
+  .row-items-label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .items-list { display: flex; flex-direction: column; gap: 6px; }
+  .item-card { background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); border-radius: 5px; overflow: hidden; }
+  .item-card > summary { list-style: none; cursor: pointer; padding: 8px 12px; display: flex; align-items: center; gap: 8px; font-size: 11px; user-select: none; }
+  .item-card > summary::-webkit-details-marker { display: none; }
+  .item-card > summary::before { content: '▸'; display: inline-block; font-size: 9px; color: var(--text-muted); transition: transform 0.12s ease; width: 9px; }
+  .item-card[open] > summary::before { transform: rotate(90deg); }
+  .item-card > summary:hover { background: rgba(255,255,255,0.03); }
+  .item-idx { color: var(--text-muted); font-family: 'JetBrains Mono', monospace; font-size: 10px; }
+  .item-head-id { color: #93c5fd; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; }
+  .item-head-name { color: #f3f4f6; font-size: 11px; }
+  .item-card > .param-table { border-top: 1px solid rgba(255,255,255,0.05); }
+
+  .json-pre { margin: 0; padding: 6px 8px; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.05); border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; }
+`;
+
+export function renderLive(): string {
+  const body = `
+    <style>${LIVE_STYLES}</style>
+    
+    <div class="tab-bar">
+      <button class="tab-btn active" data-tab="analytics">Analytics (Firebase + GA4)</button>
+      <button class="tab-btn" data-tab="adjust">Adjust</button>
+      <button class="tab-btn" data-tab="appsflyer">AppsFlyer</button>
+      <button class="tab-btn" data-tab="facebook">Facebook</button>
+      <button class="tab-btn" data-tab="tiktok">TikTok</button>
+      <button class="tab-btn" data-tab="insider">Insider</button>
+      <button class="tab-btn" data-tab="amplitude">Amplitude</button>
+      <button class="tab-btn" data-tab="other">Other / Debug</button>
+    </div>
+
+    <!-- Velocity sparkline timeline -->
+    <div class="minimap-container" style="background:rgba(255,255,255,0.02); border:1px solid var(--border-color); border-radius:8px; padding:12px; margin-bottom:16px;">
+      <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted); margin-bottom:6px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">
+        <span style="display:flex; align-items:center; gap:6px;">
+          <span class="status-indicator active" style="width:6px; height:6px;"></span>
+          Event Flow Velocity
+        </span>
+        <span id="minimap-rate">0 events/sec</span>
+      </div>
+      <div id="timeline-minimap" style="display:flex; align-items:flex-end; gap:3px; height:32px; padding:4px 0;"></div>
+    </div>
+
+    <div class="live-toolbar">
+      <input id="search" placeholder="Filter by event, parameter key or value..." autocomplete="off" />
+      <button id="btn-pause" class="btn secondary">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+        Pause
+      </button>
+      <button id="btn-sound" class="btn secondary">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+        Muted
+      </button>
+      <button id="btn-clear" class="btn secondary">Clear</button>
+      <button id="btn-export" class="btn">Export CSV</button>
+      <span class="stats"><strong id="event-count" style="color:#fff;">0</strong> events · <strong id="event-unique" style="color:#fff;">0</strong> unique</span>
+    </div>
+
+    <div class="live-grid">
+      <ul id="event-list">
+        <li class="pill idle" style="margin:20px;">waiting for events…</li>
+      </ul>
+      <div id="detail">
+        <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; color:var(--text-muted); text-align:center; padding:40px;">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:0.3; margin-bottom:12px;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line></svg>
+          <p>Select an event from the stream to inspect its keys and values.</p>
+        </div>
+      </div>
+    </div>
+    <script>${LIVE_SCRIPT}</script>`;
+  return layout("Live debug", body, { wide: true, activeNav: "live" });
+}
