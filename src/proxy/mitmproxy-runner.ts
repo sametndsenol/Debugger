@@ -1,10 +1,50 @@
 import { execa, type Subprocess } from "execa";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, join, delimiter } from "node:path";
+import { homedir } from "node:os";
 import { ensureDir } from "../utils/fs.js";
 import { allHostPatterns } from "../normalizers/endpoints.js";
+import { commandExists } from "../utils/exec.js";
 import type { Vendor } from "../config/schema.js";
+
+// Directories where mitmdump commonly lives but which a macOS GUI app (launched
+// from Finder/Dock) does NOT get on its PATH — GUI apps inherit only a minimal
+// PATH (/usr/bin:/bin:/usr/sbin:/sbin), so a `brew install mitmproxy` binary is
+// invisible unless we look here explicitly.
+function commonBinDirs(): string[] {
+  const home = homedir();
+  return [
+    "/opt/homebrew/bin", // Apple Silicon Homebrew
+    "/usr/local/bin", // Intel Homebrew / manual installs
+    join(home, ".local", "bin"), // pip --user / pipx
+    "/opt/local/bin", // MacPorts
+    "/usr/bin"
+  ];
+}
+
+/**
+ * Resolve the mitmdump executable. Prefers an explicit override, then known
+ * absolute install locations (so a Finder-launched app still finds a
+ * brew/pipx install), then PATH. Throws a clear, actionable error if none of
+ * those work — instead of silently failing and leaving the phone offline.
+ */
+export async function resolveMitmdumpBinary(explicit?: string): Promise<string> {
+  if (explicit && explicit !== "mitmdump") {
+    if (existsSync(explicit)) return explicit;
+  }
+  const exe = process.platform === "win32" ? "mitmdump.exe" : "mitmdump";
+  for (const dir of commonBinDirs()) {
+    const candidate = join(dir, exe);
+    if (existsSync(candidate)) return candidate;
+  }
+  // Fall back to PATH (covers Windows/conda or apps launched from a shell).
+  if (await commandExists("mitmdump")) return "mitmdump";
+  throw new Error(
+    "mitmdump bulunamadı. macOS: `brew install mitmproxy` çalıştırıp uygulamayı yeniden başlatın. " +
+      "Windows/Linux: `pip install mitmproxy`. (mitmproxy kurulu değilse proxy başlayamaz ve telefon internete çıkamaz.)"
+  );
+}
 
 export type MitmproxyOptions = {
   host: string;
@@ -52,10 +92,19 @@ export class MitmproxyRunner {
       "--quiet"
     ];
 
-    const proc = execa(this.opts.binary ?? "mitmdump", args, {
+    // Resolve mitmdump up front so a missing install fails loudly here (the
+    // caller surfaces this message in the UI) rather than hanging/30s-timing-out.
+    const bin = await resolveMitmdumpBinary(this.opts.binary);
+
+    // Prepend the common bin dirs to PATH for the child so any helper lookups
+    // (and brew's mitmdump shim) resolve even under a minimal GUI PATH.
+    const childPath = [...commonBinDirs(), process.env.PATH ?? ""].join(delimiter);
+
+    const proc = execa(bin, args, {
       reject: false,
       buffer: false,
-      stdin: "ignore"
+      stdin: "ignore",
+      env: { ...process.env, PATH: childPath }
     });
 
     const logStream = createWriteStream(this.opts.logFile, { flags: "a" });

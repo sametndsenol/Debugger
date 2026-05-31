@@ -332,8 +332,14 @@ export class SetupServer {
       { path: "/api/status", handler: async (_req, res) => sendJson(res, 200, await this.statusPayload()) },
       { method: "POST", path: "/api/test-connection", handler: async (_req, res) => sendJson(res, 200, await this.runTestConnection()) },
       { method: "POST", path: "/api/proxy/start", handler: async (_req, res) => {
-          await this.opts.proxy.start();
-          sendJson(res, 200, this.opts.proxy.status());
+          try {
+            await this.opts.proxy.start();
+            sendJson(res, 200, { ok: true, ...this.opts.proxy.status() });
+          } catch (err) {
+            // Surface a clear reason (e.g. mitmdump not installed) instead of a
+            // silent failure that leaves the phone offline.
+            sendJson(res, 200, { ok: false, error: (err as Error).message, ...this.opts.proxy.status() });
+          }
         }
       },
       { method: "POST", path: "/api/proxy/stop", handler: async (_req, res) => {

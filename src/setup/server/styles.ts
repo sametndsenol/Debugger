@@ -814,8 +814,19 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
     async function proxyAction(act) {
       showToast('Triggering proxy ' + act + '...', 'success');
       try {
-        await fetch('/api/proxy/' + act, { method: 'POST' });
-        showToast('Proxy ' + (act === 'start' ? 'started' : 'stopped') + ' successfully', 'success');
+        const r = await fetch('/api/proxy/' + act, { method: 'POST' });
+        const d = await r.json().catch(function(){ return {}; });
+        if (act === 'start' && d && d.ok === false) {
+          // e.g. mitmdump not installed — show the actionable reason, not silence.
+          if (window.showPopup) {
+            window.showPopup({ icon: '⚠️', title: 'Proxy başlatılamadı', message: d.error || 'Bilinmeyen hata',
+              actions: [{ label: 'Tamam', primary: true }] });
+          } else {
+            showToast(d.error || 'Proxy başlatılamadı', 'error');
+          }
+        } else {
+          showToast('Proxy ' + (act === 'start' ? 'started' : 'stopped') + ' successfully', 'success');
+        }
         if (window.refresh) window.refresh();
       } catch(e) {
         showToast('Failed to modify proxy: ' + e, 'error');
