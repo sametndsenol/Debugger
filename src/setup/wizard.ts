@@ -5,6 +5,8 @@ import { renderQrTerminal } from "./qr.js";
 import { pickPrimaryLanIp, detectLanIps } from "./lan-ip.js";
 import { ensureCaCert, inspectCaCert } from "./ca-cert.js";
 import { ProxyManager } from "./proxy-manager.js";
+import { FirebaseLogcatManager } from "./firebase-logcat-manager.js";
+import { AdbPairManager } from "./adb-pair-manager.js";
 import { SetupServer } from "./server/index.js";
 import { isPortFree } from "../utils/port.js";
 import { commandExists } from "../utils/exec.js";
@@ -103,6 +105,12 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     log.dim(`Proxy not auto-started — user controls via /api/proxy/start.`);
   }
 
+  // Android Firebase/GA4 logcat capture (no proxy/cert). Only wired when adb
+  // is available; feeds the same live buffer as the proxy.
+  const adbAvailable = await commandExists("adb");
+  const firebaseLogcat = adbAvailable ? new FirebaseLogcatManager(proxy) : undefined;
+  const adbPair = adbAvailable ? new AdbPairManager() : undefined;
+
   const server = new SetupServer({
     bindHost: config.setup.bindHost,
     webPort: config.setup.webPort,
@@ -111,6 +119,9 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     lanIp: lan.address,
     deepLinkScheme: config.setup.deepLinkScheme,
     proxy,
+    firebaseLogcat,
+    adbPair,
+    androidPackageName: config.android.packageName,
     initialCert: cert,
     reportsDir: resolve(cwd, config.reports.outputDir)
   });
@@ -156,6 +167,12 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     async shutdown() {
       try {
         await server.stop();
+      } catch {
+        /* best-effort */
+      }
+      try {
+        adbPair?.stop();
+        await firebaseLogcat?.stop();
       } catch {
         /* best-effort */
       }

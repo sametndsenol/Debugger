@@ -7,6 +7,11 @@ asar: true
 # so the app bundles it and the user never has to install mitmproxy.
 beforeBuild: scripts/fetch-mitmproxy.cjs
 
+# Hard-fail the build if mitmdump did not actually land in the packed app.
+# Prevents silently shipping a portable/installer that crashes at runtime
+# with "mitmdump bulunamadı".
+afterPack: scripts/verify-bundle.cjs
+
 directories:
   buildResources: electron/resources
   output: dist-installer

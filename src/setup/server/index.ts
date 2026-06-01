@@ -16,9 +16,12 @@ import { buildSpecCsv, buildSpecReportHtml } from "../../ai/spec-report.js";
 import { readLicense, writeLicense, clearLicense, meetsTier } from "../../license/license-manager.js";
 import type { Vendor } from "../../config/schema.js";
 import type { ProxyManager } from "../proxy-manager.js";
+import type { FirebaseLogcatManager } from "../firebase-logcat-manager.js";
+import type { AdbPairManager } from "../adb-pair-manager.js";
 import type { CaCertInfo } from "../ca-cert.js";
 import { inspectCaCert } from "../ca-cert.js";
 import { AndroidDeviceManager } from "../../device/android-device-manager.js";
+import { renderQr } from "../qr.js";
 
 export type SetupServerOptions = {
   bindHost: string;
@@ -28,6 +31,13 @@ export type SetupServerOptions = {
   lanIp: string;
   deepLinkScheme: string;
   proxy: ProxyManager;
+  /** Android Firebase/GA4 logcat capture (no proxy/cert). Optional: only wired
+   *  when running with adb available. */
+  firebaseLogcat?: FirebaseLogcatManager;
+  /** Android wireless-debugging QR pairing. Optional: adb must be available. */
+  adbPair?: AdbPairManager;
+  /** Default Android package name to prefill the Firebase logcat capture form. */
+  androidPackageName?: string;
   initialCert: CaCertInfo;
   /** Absolute path to the run-output directory. Retained for callers that
    *  configure an output location; the server no longer serves report views. */
@@ -71,7 +81,23 @@ export class SetupServer {
     const srv = this.server;
     this.server = null;
     if (!srv) return;
-    await new Promise<void>((resolveFn) => srv.close(() => resolveFn()));
+    await new Promise<void>((resolveFn) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolveFn();
+      };
+      srv.close(() => finish());
+      // The live debug page polls every few seconds over keep-alive
+      // connections. Those idle sockets keep server.close()'s callback from
+      // ever firing, which would hang the app's graceful shutdown (and leave
+      // the single-instance lock held, so the next launch silently quits).
+      // Drop them so close() can complete.
+      (srv as { closeAllConnections?: () => void }).closeAllConnections?.();
+      // Hard failsafe in case a socket still refuses to die.
+      setTimeout(finish, 1500).unref?.();
+    });
   }
 
   private buildHandler() {
@@ -361,6 +387,119 @@ export class SetupServer {
             sendJson(res, 400, { ok: false, error: (err as Error).message });
           }
         }
+      },
+      { method: "POST", path: "/api/android/firebase/start", handler: async (req, res) => {
+          if (!this.opts.firebaseLogcat) {
+            sendJson(res, 400, { ok: false, error: "Firebase logcat capture not available (adb missing?)." });
+            return;
+          }
+          try {
+            const body = await readRequestBody(req);
+            let pkg = this.opts.androidPackageName ?? "";
+            let serial: string | undefined;
+            let discovery = false;
+            try {
+              const parsed = JSON.parse(body || "{}") as { packageName?: string; serial?: string; discovery?: boolean };
+              if (typeof parsed.packageName === "string" && parsed.packageName.trim()) {
+                pkg = parsed.packageName;
+              }
+              if (typeof parsed.serial === "string" && parsed.serial.trim()) {
+                serial = parsed.serial.trim();
+              }
+              if (parsed.discovery === true) discovery = true;
+            } catch {
+              /* empty/invalid body — fall back to configured package */
+            }
+            pkg = pkg.trim();
+            if (!pkg) {
+              sendJson(res, 400, { ok: false, error: "packageName gerekli (test edeceğin uygulamanın paket adı)." });
+              return;
+            }
+            await this.opts.firebaseLogcat.start(pkg, serial, discovery);
+            sendJson(res, 200, { ok: true, ...this.opts.firebaseLogcat.status() });
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: (err as Error).message, ...this.opts.firebaseLogcat.status() });
+          }
+        }
+      },
+      { method: "POST", path: "/api/android/firebase/stop", handler: async (_req, res) => {
+          if (!this.opts.firebaseLogcat) {
+            sendJson(res, 200, { running: false });
+            return;
+          }
+          await this.opts.firebaseLogcat.stop();
+          sendJson(res, 200, this.opts.firebaseLogcat.status());
+        }
+      },
+      { method: "POST", path: "/api/android/pair/start", handler: async (_req, res) => {
+          if (!this.opts.adbPair) {
+            sendJson(res, 400, { ok: false, error: "adb bulunamadı — QR eşleştirme kullanılamıyor." });
+            return;
+          }
+          try {
+            const { qrText, serviceName } = await this.opts.adbPair.begin();
+            const qr = await renderQr(qrText);
+            sendJson(res, 200, {
+              ok: true,
+              serviceName,
+              qrText,
+              qrDataUrl: qr.dataUrl,
+              qrSvg: qr.svg,
+              ...this.opts.adbPair.status()
+            });
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: (err as Error).message });
+          }
+        }
+      },
+      { path: "/api/android/pair/status", handler: async (_req, res) => {
+          sendJson(res, 200, this.opts.adbPair?.status() ?? { state: "idle", message: "" });
+        }
+      },
+      { method: "POST", path: "/api/android/pair/stop", handler: async (_req, res) => {
+          this.opts.adbPair?.stop();
+          sendJson(res, 200, this.opts.adbPair?.status() ?? { state: "idle", message: "" });
+        }
+      },
+      { method: "POST", path: "/api/android/connect", handler: async (req, res) => {
+          // Manual fallback: connect to the IP:port shown on the phone's
+          // Wireless debugging screen when mDNS auto-connect didn't fire.
+          try {
+            const body = await readRequestBody(req);
+            let hostPort = "";
+            try { hostPort = String((JSON.parse(body || "{}") as { hostPort?: string }).hostPort ?? "").trim(); } catch { /* ignore */ }
+            if (!/^[\w.\-]+:\d+$/.test(hostPort)) {
+              sendJson(res, 400, { ok: false, error: "Geçerli bir IP:port gir (örn. 192.168.1.50:37015)." });
+              return;
+            }
+            const r = await this.device.connect(hostPort);
+            sendJson(res, 200, { ok: r.ok, output: r.output });
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: (err as Error).message });
+          }
+        }
+      },
+      { path: "/api/android/logcat-scan", handler: async (req, res) => {
+          try {
+            const q = new URL(req.url ?? "", "http://localhost").searchParams;
+            const serial = q.get("serial")?.trim() || (await this.device.ensureDevice()).serial;
+            const scan = await this.device.scanLogcat(serial);
+            sendJson(res, 200, { ok: true, serial, ...scan });
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: (err as Error).message });
+          }
+        }
+      },
+      { path: "/api/android/packages", handler: async (req, res) => {
+          try {
+            const q = new URL(req.url ?? "", "http://localhost").searchParams;
+            const serial = q.get("serial")?.trim() || (await this.device.ensureDevice()).serial;
+            const packages = await this.device.listPackages(serial, true);
+            sendJson(res, 200, { ok: true, serial, packages });
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: (err as Error).message, packages: [] });
+          }
+        }
       }
     ]);
   }
@@ -391,6 +530,7 @@ export class SetupServer {
     const devices = await this.device.listDevices().catch(() => []);
     return {
       proxy: this.opts.proxy.status(),
+      firebaseLogcat: this.opts.firebaseLogcat?.status() ?? { running: false, eventCount: 0 },
       cert: { present: cert.present, fingerprint: cert.sha1, sizeBytes: cert.sizeBytes },
       devices,
       setup: {
@@ -475,6 +615,7 @@ function buildContext(opts: SetupServerOptions, cert: CaCertInfo): SetupContext 
     deepLinkUrl,
     caCertUrl,
     certPresent: cert.present,
-    certFingerprint: cert.sha1
+    certFingerprint: cert.sha1,
+    androidPackageName: opts.androidPackageName
   };
 }

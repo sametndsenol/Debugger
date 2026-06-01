@@ -166,6 +166,22 @@ export class ProxyManager {
     }
   }
 
+  /**
+   * Push an externally-sourced normalized event into the same live feed the
+   * UI reads. Used by the Android Firebase logcat capture, which produces
+   * events from `adb logcat` (no proxy) but should surface in the same tabs
+   * and counters as proxy-captured traffic.
+   */
+  ingestEvent(evt: NormalizedEvent): void {
+    this.capturedCount += 1;
+    this.pushLive(evt);
+    this.lastEvent = {
+      vendor: evt.vendor,
+      event: evt.event,
+      receivedAt: evt.receivedAt
+    };
+  }
+
   private pushLive(evt: NormalizedEvent): void {
     this.liveBuffer.push(evt);
     if (this.liveBuffer.length > this.liveBufferMax) {

@@ -103,6 +103,12 @@ function migrateConfig(configPath: string): void {
     // line (indented under `proxy:`), never the unrelated webPort: 9080.
     next = next.replace(/^(\s+)port:\s*8080\s*$/m, "$1port: 2000");
 
+    // captureAll default flipped false → true (so traffic on unexpected
+    // hosts is never silently dropped — it shows under Other/Debug). Old
+    // configs written with the previous `captureAll: false` default would
+    // otherwise stay stuck capturing only the firebase/ga4/adjust hosts.
+    next = next.replace(/^(\s+)captureAll:\s*false\s*$/m, "$1captureAll: true");
+
     if (next !== original) writeFileSync(configPath, next, "utf8");
   } catch {
     // Migration is best-effort; a malformed file will surface later when

@@ -95,10 +95,46 @@ export class AndroidDeviceManager implements DeviceManager {
     tag: string,
     onLine: (line: string) => void
   ): Promise<LogcatHandle> {
+    return this.tailLogcatTags(serial, [tag], onLine);
+  }
+
+  /** Tail the FULL logcat (no tag filter) — for discovery, when the SDK's log
+   *  tag is unknown/version-suffixed (e.g. AppsFlyer_6.x.x). The caller filters
+   *  by content. Higher volume, so only use while hunting for an SDK. */
+  async tailLogcatAll(serial: string, onLine: (line: string) => void): Promise<LogcatHandle> {
     await tryRun(this.adb, ["-s", serial, "logcat", "-c"]);
+    const proc: Subprocess = execa(this.adb, ["-s", serial, "logcat", "-v", "time"], {
+      reject: false,
+      buffer: false
+    });
+    if (!proc.stdout) throw new Error("Failed to attach to adb logcat stdout");
+    const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
+    rl.on("line", onLine);
+    return {
+      async stop() {
+        rl.close();
+        proc.kill("SIGTERM");
+        try {
+          await proc;
+        } catch {
+          /* expected on kill */
+        }
+      }
+    };
+  }
+
+  async tailLogcatTags(
+    serial: string,
+    tags: string[],
+    onLine: (line: string) => void
+  ): Promise<LogcatHandle> {
+    await tryRun(this.adb, ["-s", serial, "logcat", "-c"]);
+    // `*:S <tag>:V ...` silences everything except the requested tags at
+    // verbose level — keeps the stream small and avoids parsing unrelated logs.
+    const filter = ["*:S", ...tags.map((t) => `${t}:V`)];
     const proc: Subprocess = execa(
       this.adb,
-      ["-s", serial, "logcat", "-v", "time", "*:S", `${tag}:V`],
+      ["-s", serial, "logcat", "-v", "time", ...filter],
       { reject: false, buffer: false }
     );
     if (!proc.stdout) {
@@ -119,4 +155,114 @@ export class AndroidDeviceManager implements DeviceManager {
       }
     };
   }
+
+  async enableFirebaseDebug(serial: string, packageName: string): Promise<void> {
+    // Registers the app for DebugView + flips the SDK into verbose mode, then
+    // raises the log levels for the FA / FA-SVC tags so events hit logcat.
+    if (packageName) {
+      await run(this.adb, ["-s", serial, "shell", "setprop", "debug.firebase.analytics.app", packageName]);
+    }
+    await run(this.adb, ["-s", serial, "shell", "setprop", "log.tag.FA", "VERBOSE"]);
+    await run(this.adb, ["-s", serial, "shell", "setprop", "log.tag.FA-SVC", "VERBOSE"]);
+  }
+
+  async disableFirebaseDebug(serial: string): Promise<void> {
+    // `.none.` is the documented sentinel that clears the DebugView registration.
+    await tryRun(this.adb, ["-s", serial, "shell", "setprop", "debug.firebase.analytics.app", ".none."]);
+  }
+
+  // ---- Wireless debugging QR pairing (Android 11+) ----------------------
+  //
+  // adb discovers paired/pairing devices over mDNS. On Windows/Linux the
+  // built-in "openscreen" mDNS backend (no Bonjour daemon needed) must be
+  // enabled via ADB_MDNS_OPENSCREEN=1 and a server restart. We force it on
+  // for every mDNS-related call so discovery works out of the box.
+  private mdnsEnv(): NodeJS.ProcessEnv {
+    return { ...process.env, ADB_MDNS_OPENSCREEN: "1" };
+  }
+
+  /** Restart the adb server with the openscreen mDNS backend enabled. */
+  async restartServerForMdns(): Promise<void> {
+    await tryRun(this.adb, ["kill-server"], { env: this.mdnsEnv() });
+    await tryRun(this.adb, ["start-server"], { env: this.mdnsEnv() });
+  }
+
+  /** Parse `adb mdns services`. Rows are: `<name> <_adb-...._tcp> <ip:port>`. */
+  async listMdnsServices(): Promise<MdnsService[]> {
+    const res = await tryRun(this.adb, ["mdns", "services"], { env: this.mdnsEnv() });
+    if (!res) return [];
+    const out: MdnsService[] = [];
+    for (const raw of res.stdout.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || /^List of/i.test(line)) continue;
+      const m = line.match(/^(\S+)\s+(_adb\S*\._tcp)\.?\s+(\S+:\d+)$/);
+      if (m) out.push({ name: m[1]!, type: m[2]!, hostPort: m[3]! });
+    }
+    return out;
+  }
+
+  /** `adb pair host:port <code>` — the code is the QR's P: password. */
+  async pair(hostPort: string, code: string): Promise<{ ok: boolean; output: string }> {
+    const res = await tryRun(this.adb, ["pair", hostPort, code], { env: this.mdnsEnv() });
+    const output = res ? `${res.stdout}\n${res.stderr}` : "pair komutu çalışmadı";
+    return { ok: !!res && /Successfully paired/i.test(output), output: output.trim() };
+  }
+
+  /** `adb connect host:port`. */
+  async connect(hostPort: string): Promise<{ ok: boolean; output: string }> {
+    const res = await tryRun(this.adb, ["connect", hostPort], { env: this.mdnsEnv() });
+    const output = res ? `${res.stdout}\n${res.stderr}` : "connect komutu çalışmadı";
+    return { ok: !!res && /connected to|already connected/i.test(output), output: output.trim() };
+  }
+
+  /**
+   * One-shot diagnostic: dump the recent logcat buffer and count how many lines
+   * look like each analytics SDK. Settles "is Adjust even logging?" — 0 Adjust
+   * lines means the app's SDK isn't in verbose mode (no global toggle exists,
+   * unlike Firebase), so there is nothing to capture.
+   */
+  async scanLogcat(serial: string): Promise<LogcatScan> {
+    const res = await tryRun(this.adb, ["-s", serial, "logcat", "-d", "-t", "4000", "-v", "time"]);
+    const scan: LogcatScan = { firebase: 0, adjust: 0, appsflyer: 0, adjustSamples: [], appsflyerSamples: [] };
+    if (!res) return scan;
+    for (const raw of res.stdout.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.includes("Logging event") || /\/FA(-SVC)?[\s(:]/.test(line)) scan.firebase++;
+      if (/\/Adjust[\s(:]/.test(line) || /\bevent_token\b|\bcallback_params\b/.test(line)) {
+        scan.adjust++;
+        if (scan.adjustSamples.length < 8) scan.adjustSamples.push(line);
+      }
+      if (/\/AppsFlyer/i.test(line)) {
+        scan.appsflyer++;
+        if (scan.appsflyerSamples.length < 8) scan.appsflyerSamples.push(line);
+      }
+    }
+    return scan;
+  }
+
+  /** Installed packages on the device. `thirdPartyOnly` excludes system apps. */
+  async listPackages(serial: string, thirdPartyOnly = true): Promise<string[]> {
+    const args = ["-s", serial, "shell", "pm", "list", "packages"];
+    if (thirdPartyOnly) args.push("-3");
+    const res = await tryRun(this.adb, args);
+    if (!res) return [];
+    return res.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith("package:"))
+      .map((l) => l.slice("package:".length).trim())
+      .filter(Boolean)
+      .sort();
+  }
 }
+
+export type MdnsService = { name: string; type: string; hostPort: string };
+
+export type LogcatScan = {
+  firebase: number;
+  adjust: number;
+  appsflyer: number;
+  adjustSamples: string[];
+  appsflyerSamples: string[];
+};

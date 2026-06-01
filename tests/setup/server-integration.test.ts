@@ -68,17 +68,20 @@ describe("SetupServer (real HTTP)", () => {
     expect(html).toContain("/setup/ios");
   });
 
-  it("serves the simplified Android setup page (proxy + cert + test, no source-code steps)", async () => {
+  it("serves the Android Firebase/GA4 logcat capture page (no proxy/cert)", async () => {
     const res = await fetch(`http://127.0.0.1:${port}/setup/android`);
     expect(res.status).toBe(200);
     const html = await res.text();
-    // Essential steps remain.
-    expect(html).toContain("Sertifikayı indir");
-    expect(html).toContain("/cert/mitmproxy-ca.cer");
-    expect(html).toContain("<svg");
-    // Developer-only source-code steps were removed.
+    // The logcat-based capture flow: adb connect, package input, start button.
+    expect(html).toContain("Firebase / GA4 yakalama");
+    expect(html).toContain("fb-package-input");
+    expect(html).toContain("startFirebaseCapture()");
+    expect(html).toContain("/live");
+    // Wireless-debugging QR pairing entry point.
+    expect(html).toContain("startPairing()");
+    // The MITM proxy + cert steps were removed on Android (logcat needs neither).
+    expect(html).not.toContain("Sertifikayı indir");
     expect(html).not.toContain("network_security_config.xml");
-    expect(html).not.toContain("analytics-test://debug?proxyHost");
     expect(html).not.toContain("DebugAnalyticsAdapter");
   });
 

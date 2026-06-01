@@ -166,11 +166,18 @@ Then quit and relaunch the app.</p>`);
 async function shutdownAndQuit(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  // Failsafe: a hung graceful shutdown (e.g. a socket that won't drain) must
+  // never keep the process — and therefore the single-instance lock — alive,
+  // or the next launch silently quits and the app "won't open". Force-exit
+  // after a short grace period no matter what.
+  const failsafe = setTimeout(() => app.exit(0), 4000);
+  failsafe.unref?.();
   try {
     await wizard?.shutdown();
   } catch {
     /* best-effort */
   }
+  clearTimeout(failsafe);
   app.exit(0);
 }
 

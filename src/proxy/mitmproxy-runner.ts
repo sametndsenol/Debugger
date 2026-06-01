@@ -5,7 +5,7 @@ import { dirname, resolve, join, delimiter } from "node:path";
 import { homedir } from "node:os";
 import { ensureDir } from "../utils/fs.js";
 import { allHostPatterns } from "../normalizers/endpoints.js";
-import { commandExists } from "../utils/exec.js";
+import { commandExists, killProcessOnPort } from "../utils/exec.js";
 import type { Vendor } from "../config/schema.js";
 
 // Directories where mitmdump commonly lives but which a macOS GUI app (launched
@@ -131,6 +131,15 @@ export class MitmproxyRunner {
     // caller surfaces this message in the UI) rather than hanging/30s-timing-out.
     const bin = await resolveMitmdumpBinary(this.opts.binary);
 
+    // Clear any orphaned mitmdump still holding our port (left behind by a
+    // force-quit/crash where graceful shutdown never ran). Without this the
+    // new instance fails to bind with "address already in use" and the phone
+    // goes offline. Targeted to mitmdump only, so unrelated services are safe.
+    const killed = await killProcessOnPort(this.opts.port);
+    if (killed.length > 0) {
+      await new Promise((r) => setTimeout(r, 300)); // let the OS release the socket
+    }
+
     // Prepend the common bin dirs to PATH for the child so any helper lookups
     // (and brew's mitmdump shim) resolve even under a minimal GUI PATH.
     const childPath = [...commonBinDirs(), process.env.PATH ?? ""].join(delimiter);
@@ -169,6 +178,15 @@ export class MitmproxyRunner {
       /* expected exit-on-signal */
     } finally {
       clearTimeout(killGuard);
+    }
+
+    // Safety net: if the signal didn't take (orphaned child, detached on
+    // Windows), force-kill whatever mitmdump still holds the port so the next
+    // start — or another app — can bind it cleanly.
+    try {
+      await killProcessOnPort(this.opts.port);
+    } catch {
+      /* best-effort cleanup */
     }
   }
 
