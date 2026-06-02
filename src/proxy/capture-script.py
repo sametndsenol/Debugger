@@ -4,7 +4,9 @@ Output file path comes from the --set analytics_output=<path> option.
 Hostname filter comes from --set analytics_hosts="a,b,c". When unset,
 a sensible default list (Firebase, GA4, Adjust, AppsFlyer) is used.
 
-Each line is one captured request:
+Captured on the `response` hook so the server's reply is included too
+(Adjust's /attribution result lives in the response body). Each line is one
+captured flow:
   {
     "capturedAt": "2026-05-19T12:34:56.789Z",
     "method": "POST",
@@ -14,7 +16,10 @@ Each line is one captured request:
     "headers": {...},
     "query": {...},
     "bodyBase64": "...",
-    "bodyEncoding": "base64"
+    "bodyEncoding": "base64",
+    "statusCode": 200,
+    "responseHeaders": {...},
+    "responseBodyBase64": "..."   # content-decoded, capped at 512 KiB
   }
 """
 from __future__ import annotations
@@ -104,19 +109,31 @@ def configure(updated) -> None:
     )
 
 
-def request(flow: http.HTTPFlow) -> None:
-    if _output_path is None:
-        return
-    url = flow.request.pretty_url
-    if not ctx.options.analytics_capture_all:
-        if not any(pattern in url for pattern in _hosts):
-            return
+# Cap how much response body we persist. Analytics responses are tiny, but in
+# capture_all mode a flow could be an image/video — don't bloat the JSONL.
+_MAX_RESPONSE_BYTES = 512 * 1024
 
+
+def _matches(url: str) -> bool:
+    if ctx.options.analytics_capture_all:
+        return True
+    return any(pattern in url for pattern in _hosts)
+
+
+def _write(record: dict) -> None:
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    with _lock:
+        with open(_output_path, "a", encoding="utf-8") as f:
+            f.write(line)
+            f.flush()
+
+
+def _base_record(flow: http.HTTPFlow) -> dict:
     body_bytes = flow.request.raw_content or b""
-    record = {
+    return {
         "capturedAt": datetime.now(timezone.utc).isoformat(),
         "method": flow.request.method,
-        "url": url,
+        "url": flow.request.pretty_url,
         "host": flow.request.pretty_host,
         "path": flow.request.path.split("?", 1)[0],
         "headers": dict(flow.request.headers),
@@ -124,11 +141,40 @@ def request(flow: http.HTTPFlow) -> None:
         "bodyBase64": base64.b64encode(body_bytes).decode("ascii"),
         "bodyEncoding": "base64",
     }
-    line = json.dumps(record, ensure_ascii=False) + "\n"
-    with _lock:
-        with open(_output_path, "a", encoding="utf-8") as f:
-            f.write(line)
-            f.flush()
+
+
+def response(flow: http.HTTPFlow) -> None:
+    # Capture on response so we also have the server's reply — Adjust's
+    # /attribution result (tracker / campaign / adgroup) lives in the response
+    # body, not the request. Falls back to request-only via the error() hook.
+    if _output_path is None:
+        return
+    if not _matches(flow.request.pretty_url):
+        return
+
+    record = _base_record(flow)
+    if flow.response is not None:
+        record["statusCode"] = flow.response.status_code
+        record["responseHeaders"] = dict(flow.response.headers)
+        try:
+            # `.content` is decoded (gzip/br removed) so the normalizer gets
+            # plain bytes; raw_content would still be compressed.
+            resp_bytes = flow.response.content or b""
+        except Exception:
+            resp_bytes = flow.response.raw_content or b""
+        if 0 < len(resp_bytes) <= _MAX_RESPONSE_BYTES:
+            record["responseBodyBase64"] = base64.b64encode(resp_bytes).decode("ascii")
+    _write(record)
+
+
+def error(flow: http.HTTPFlow) -> None:
+    # Connection failed / no response — still record the request so the live
+    # debug stream shows the attempt.
+    if _output_path is None or flow.request is None:
+        return
+    if not _matches(flow.request.pretty_url):
+        return
+    _write(_base_record(flow))
 
 
 def _query_to_dict(query) -> dict:

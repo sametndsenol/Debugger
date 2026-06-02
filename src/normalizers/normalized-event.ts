@@ -43,4 +43,11 @@ export type CapturedRequest = {
   query: Record<string, string | string[]>;
   bodyBase64?: string;
   bodyEncoding?: "base64";
+  /** Server reply, captured on the mitmproxy `response` hook. Present for most
+   *  flows; absent when the request errored before a response arrived. */
+  statusCode?: number;
+  responseHeaders?: Record<string, string>;
+  /** Response body, base64-encoded and content-decoded (gzip/br removed).
+   *  Adjust's /attribution result lives here. */
+  responseBodyBase64?: string;
 };

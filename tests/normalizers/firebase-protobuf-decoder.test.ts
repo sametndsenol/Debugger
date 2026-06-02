@@ -125,6 +125,30 @@ describe("decodeFirebaseProtobuf — iOS-shape payloads", () => {
     expect(decoded![0]!.events[0]!.params._et).toBe(453);
   });
 
+  it("keeps params with empty / absent values so the key stays visible", () => {
+    const Bundle = loadBundleType();
+    const bundleObj = {
+      protocol_version: 1,
+      event: [
+        {
+          name: "screen_view",
+          timestamp_millis: 1779376677680,
+          param: [
+            { name: "source", string_value: "inb_test" },
+            { name: "medium", string_value: "" }, // empty string the SDK sent
+            { name: "campaign" } // named param with no value at all
+          ]
+        }
+      ]
+    };
+    const buf = Bundle.encode(Bundle.fromObject(bundleObj)).finish();
+    const decoded = decodeFirebaseProtobuf(Buffer.from(buf));
+    const params = decoded![0]!.events[0]!.params;
+    expect(params.source).toBe("inb_test");
+    expect(params).toHaveProperty("medium", "");
+    expect(params).toHaveProperty("campaign", null);
+  });
+
   it("decodes bundle-level event_sequence_property entries", () => {
     const Bundle = loadBundleType();
     const bundleObj = {

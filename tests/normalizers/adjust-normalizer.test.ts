@@ -37,4 +37,83 @@ describe("normalizeAdjust", () => {
       expect(e.event).toBe(expected);
     }
   });
+
+  it("merges query-string params (the /attribution payload lives there)", () => {
+    const e = normalizeAdjust({
+      capturedAt: "2026-06-02T00:00:00.000Z",
+      method: "GET",
+      url: "https://app.adjust.com/attribution?app_token=abc&gps_adid=dev-1&event_token=tok9",
+      host: "app.adjust.com",
+      path: "/attribution",
+      headers: {},
+      query: { app_token: "abc", gps_adid: "dev-1", event_token: "tok9" }
+    })[0]!;
+    expect(e.event).toBe("attribution");
+    expect(e.params.app_token).toBe("abc");
+    expect(e.params.gps_adid).toBe("dev-1");
+  });
+
+  it("parses the attribution result from the response body", () => {
+    const responseJson = JSON.stringify({
+      attribution: {
+        tracker_token: "tk1",
+        tracker_name: "Instagram::Summer::Bermuda::Banner",
+        network: "Instagram",
+        campaign: "Summer",
+        adgroup: "Bermuda",
+        creative: "Banner"
+      }
+    });
+    const e = normalizeAdjust({
+      capturedAt: "2026-06-02T00:00:00.000Z",
+      method: "GET",
+      url: "https://app.adjust.com/attribution?app_token=abc",
+      host: "app.adjust.com",
+      path: "/attribution",
+      headers: {},
+      query: { app_token: "abc" },
+      responseBodyBase64: Buffer.from(responseJson, "utf8").toString("base64")
+    })[0]!;
+    expect(e.params.network).toBe("Instagram");
+    expect(e.params.campaign).toBe("Summer");
+    expect(e.params.adgroup).toBe("Bermuda");
+    expect(e.params.creative).toBe("Banner");
+    expect(e.params.tracker_name).toBe("Instagram::Summer::Bermuda::Banner");
+    expect(e.params.attribution).toMatchObject({ network: "Instagram" });
+  });
+
+  it("lifts missing headline fields as null when attribution is partial", () => {
+    const e = normalizeAdjust({
+      capturedAt: "2026-06-02T00:00:00.000Z",
+      method: "GET",
+      url: "https://app.adjust.com/attribution",
+      host: "app.adjust.com",
+      path: "/attribution",
+      headers: {},
+      query: {},
+      responseBodyBase64: Buffer.from(
+        JSON.stringify({ attribution: { network: "Organic" } }),
+        "utf8"
+      ).toString("base64")
+    })[0]!;
+    expect(e.params.network).toBe("Organic");
+    expect(e.params.campaign).toBeNull();
+    expect(e.params.adgroup).toBeNull();
+  });
+
+  it("keeps a plain ack response under _response without null-padding", () => {
+    const e = normalizeAdjust({
+      capturedAt: "2026-06-02T00:00:00.000Z",
+      method: "POST",
+      url: "https://app.adjust.com/event",
+      host: "app.adjust.com",
+      path: "/event",
+      headers: {},
+      query: {},
+      bodyBase64: Buffer.from("event_token=tok", "utf8").toString("base64"),
+      responseBodyBase64: Buffer.from(JSON.stringify({ status: "OK" }), "utf8").toString("base64")
+    })[0]!;
+    expect(e.params._response).toMatchObject({ status: "OK" });
+    expect(e.params.campaign).toBeUndefined();
+  });
 });

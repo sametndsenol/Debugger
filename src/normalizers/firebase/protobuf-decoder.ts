@@ -147,7 +147,10 @@ function paramValue(p: RawParam): unknown {
   // "wire actually carried this field" from "field exists on the
   // generated class but the wire didn't set it".
   const has = (k: keyof RawParam): boolean => Object.prototype.hasOwnProperty.call(p, k);
-  if (has("string_value") && p.string_value !== "") return p.string_value;
+  // Keep empty strings: the SDK explicitly carried this field on the wire (the
+  // hasOwnProperty guard already excludes protobufjs prototype defaults), so an
+  // empty `string_value` is a real value the data person wants to see, not noise.
+  if (has("string_value")) return p.string_value;
   if (has("int_value")) return longToScalar(p.int_value as LongLike);
   if (has("double_value")) return p.double_value;
   if (p.param_value && p.param_value.length > 0) {
@@ -206,7 +209,10 @@ function mapBundle(raw: unknown): DecodedFirebaseBundle {
     const params: Record<string, unknown> = {};
     for (const p of e.param ?? []) {
       if (!p.name) continue;
-      mergeParam(params, p.name, paramValue(p));
+      // A named param that carried no value field still gets surfaced as null
+      // so the key is visible in the UI/CSV (instead of silently disappearing).
+      const v = paramValue(p);
+      mergeParam(params, p.name, v === undefined ? null : v);
     }
     return {
       name: e.name ?? "(unnamed)",
@@ -218,7 +224,8 @@ function mapBundle(raw: unknown): DecodedFirebaseBundle {
   const userProperties: Record<string, unknown> = {};
   for (const up of b.user_property ?? []) {
     if (!up.name) continue;
-    mergeParam(userProperties, up.name, paramValue(up));
+    const v = paramValue(up);
+    mergeParam(userProperties, up.name, v === undefined ? null : v);
   }
 
   const sequenceProperties: SequenceProperty[] = (b.event_sequence_property ?? []).map((sp) => ({

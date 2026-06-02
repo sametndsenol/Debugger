@@ -149,6 +149,10 @@ const FIREBASE_SCREEN_KEYS = new Set([
   'screen_name','screen_class','_sn','_sc','_pn','_pc'
 ]);
 
+const ADJUST_ATTRIBUTION_KEYS = new Set([
+  'attribution','tracker_token','tracker_name','network','campaign','adgroup',
+  'creative','click_label','adid','deeplink','referrer','raw_referrer','click_time'
+]);
 const ADJUST_REVENUE_KEYS = new Set([
   'revenue','currency','event_token','token','partner_params_parsed','callback_params','partner_params','event_count'
 ]);
@@ -195,10 +199,12 @@ function groupParams(vendor, params) {
   }
 
   if (vendor === 'adjust') {
+    const attribution = pull(function(k){ return ADJUST_ATTRIBUTION_KEYS.has(k); });
     const revenue    = pull(function(k){ return ADJUST_REVENUE_KEYS.has(k); });
     const identity   = pull(function(k){ return ADJUST_IDENTITY_KEYS.has(k); });
     const device     = pull(function(k){ return ADJUST_DEVICE_KEYS.has(k); });
     const timestamps = pull(isAdjustTimestampKey);
+    push('Attribution',     '🎯', attribution, { highlight: true });
     push('Revenue / Event', '🛒', revenue, { highlight: true });
     push('Identity',        '👤', identity);
     push('Device & App',    '📱', device);
@@ -357,6 +363,14 @@ function groupParams(vendor, params) {
   return groups;
 }
 
+// Stash key + value on the row so a right-click can copy them. The value is
+// JSON-encoded (strings become quoted JSON) and HTML-attribute-escaped.
+function rowCopyAttrs(key, val) {
+  var enc;
+  try { enc = JSON.stringify(val); } catch (e) { enc = '""'; }
+  return 'data-pk="' + escapeHtml(key) + '" data-pv="' + escapeHtml(enc) + '"';
+}
+
 function renderValueCell(val) {
   if (val == null) return '<span class="hl-null">null</span>';
   if (Array.isArray(val) || typeof val === 'object') return '<pre class="json-pre">' + highlightJson(val) + '</pre>';
@@ -375,7 +389,7 @@ function renderItemsArray(items) {
         (it.item_name ? ' <span class="item-head-name">' + escapeHtml(String(it.item_name)) + '</span>' : '')
       : '<span class="item-head-id">item ' + (idx + 1) + '</span>';
     const rows = Object.entries(it).map(function (kv) {
-      return '<tr><td><code>' + escapeHtml(kv[0]) + '</code></td><td>' + renderValueCell(kv[1]) + '</td></tr>';
+      return '<tr ' + rowCopyAttrs(kv[0], kv[1]) + '><td><code>' + escapeHtml(kv[0]) + '</code></td><td>' + renderValueCell(kv[1]) + '</td></tr>';
     }).join('');
     return '<details class="item-card" open>' +
       '<summary><span class="item-idx">#' + (idx + 1) + '</span> ' + head + '</summary>' +
@@ -395,7 +409,7 @@ function renderGroup(group) {
         renderItemsArray(val) +
       '</td></tr>';
     }
-    return '<tr><td><code>' + escapeHtml(key) + '</code></td><td>' + renderValueCell(val) + '</td></tr>';
+    return '<tr ' + rowCopyAttrs(key, val) + '><td><code>' + escapeHtml(key) + '</code></td><td>' + renderValueCell(val) + '</td></tr>';
   }).join('');
   return '<details class="param-group' + (group.highlight ? ' highlight' : '') + '"' +
     (group.collapsed ? '' : ' open') + '>' +
@@ -512,6 +526,58 @@ function copyParams(btn) {
   }
 }
 
+// --- Right-click "copy" context menu on parameter rows ------------------
+function valueToText(pv) {
+  var parsed;
+  try { parsed = JSON.parse(pv); } catch (e) { return pv; }
+  if (typeof parsed === 'string') return parsed;
+  if (parsed === null) return 'null';
+  if (typeof parsed === 'object') return JSON.stringify(parsed, null, 2);
+  return String(parsed);
+}
+
+function setupParamContextMenu() {
+  var menu = document.createElement('div');
+  menu.id = 'param-ctx-menu';
+  menu.style.display = 'none';
+  document.body.appendChild(menu);
+  var current = { key: '', pv: '""' };
+
+  function hide() { menu.style.display = 'none'; }
+
+  menu.addEventListener('click', function (e) {
+    var act = e.target && e.target.getAttribute && e.target.getAttribute('data-act');
+    if (!act) return;
+    var val = valueToText(current.pv);
+    if (act === 'value') window.copyText(val, 'Value');
+    else if (act === 'key') window.copyText(current.key, 'Key');
+    else if (act === 'pair') window.copyText(current.key + ': ' + val, 'Key & value');
+    hide();
+  });
+
+  document.addEventListener('contextmenu', function (e) {
+    var row = e.target.closest && e.target.closest('tr[data-pk]');
+    if (!row || !document.getElementById('detail').contains(row)) { hide(); return; }
+    e.preventDefault();
+    current.key = row.getAttribute('data-pk') || '';
+    current.pv = row.getAttribute('data-pv') || '""';
+    menu.innerHTML =
+      '<div class="ctx-item" data-act="value">Değeri kopyala</div>' +
+      '<div class="ctx-item" data-act="key">Anahtarı kopyala</div>' +
+      '<div class="ctx-item" data-act="pair">Anahtar: değer kopyala</div>';
+    var mw = 190, mh = 108;
+    var x = Math.min(e.clientX, window.innerWidth - mw - 8);
+    var y = Math.min(e.clientY, window.innerHeight - mh - 8);
+    menu.style.left = x + 'px';
+    menu.style.top = y + 'px';
+    menu.style.display = 'block';
+  });
+
+  document.addEventListener('click', hide);
+  document.addEventListener('scroll', hide, true);
+  window.addEventListener('blur', hide);
+}
+
 window.clearBuffer = function() {
   state.events = [];
   state.selectedId = null;
@@ -600,6 +666,8 @@ document.addEventListener('DOMContentLoaded', function () {
     render();
   });
   
+  setupParamContextMenu();
+
   poll();
   setInterval(poll, 1800);
   
@@ -695,6 +763,12 @@ const LIVE_STYLES = `
   .item-card > .param-table { border-top: 1px solid rgba(255,255,255,0.05); }
 
   .json-pre { margin: 0; padding: 6px 8px; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.05); border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; }
+
+  /* Right-click copy menu on parameter rows */
+  .param-table tr[data-pk] { cursor: context-menu; }
+  #param-ctx-menu { position: fixed; z-index: 9999; min-width: 180px; background: #1f1f23; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); font-size: 12px; }
+  #param-ctx-menu .ctx-item { padding: 8px 12px; border-radius: 5px; cursor: pointer; color: #e5e7eb; user-select: none; }
+  #param-ctx-menu .ctx-item:hover { background: rgba(255,255,255,0.08); color: #fff; }
 `;
 
 export function renderLive(): string {
