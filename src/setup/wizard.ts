@@ -11,6 +11,7 @@ import { SetupServer } from "./server/index.js";
 import { isPortFree } from "../utils/port.js";
 import { commandExists } from "../utils/exec.js";
 import { AndroidDeviceManager } from "../device/android-device-manager.js";
+import { resolveAdbBinary } from "../device/adb-path.js";
 import type { AnalyticsTestConfig } from "../config/schema.js";
 
 export type WizardOptions = {
@@ -106,10 +107,11 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
   }
 
   // Android Firebase/GA4 logcat capture (no proxy/cert). Only wired when adb
-  // is available; feeds the same live buffer as the proxy.
-  const adbAvailable = await commandExists("adb");
-  const firebaseLogcat = adbAvailable ? new FirebaseLogcatManager(proxy) : undefined;
-  const adbPair = adbAvailable ? new AdbPairManager() : undefined;
+  // is available; feeds the same live buffer as the proxy. Prefers the bundled
+  // adb (shipped with the app) so this works with zero user install.
+  const adbBinary = await resolveAdbBinary();
+  const firebaseLogcat = adbBinary ? new FirebaseLogcatManager(proxy, adbBinary) : undefined;
+  const adbPair = adbBinary ? new AdbPairManager(adbBinary) : undefined;
 
   const server = new SetupServer({
     bindHost: config.setup.bindHost,
@@ -202,11 +204,12 @@ async function tryAutoSetEmulatorProxy(
   port: number,
   printTerminalUi: boolean
 ): Promise<void> {
-  if (!(await commandExists("adb"))) {
-    if (printTerminalUi) log.dim("adb not on PATH — skipping emulator proxy auto-setup.");
+  const adbBinary = await resolveAdbBinary();
+  if (!adbBinary) {
+    if (printTerminalUi) log.dim("adb not available — skipping emulator proxy auto-setup.");
     return;
   }
-  const device = new AndroidDeviceManager();
+  const device = new AndroidDeviceManager(adbBinary);
   const devices = await device.listDevices().catch(() => []);
   const emulators = devices.filter((d) => d.state === "device" && d.serial.startsWith("emulator-"));
   if (emulators.length === 0) {
@@ -226,8 +229,9 @@ async function tryAutoSetEmulatorProxy(
 }
 
 async function tryClearEmulatorProxy(): Promise<void> {
-  if (!(await commandExists("adb"))) return;
-  const device = new AndroidDeviceManager();
+  const adbBinary = await resolveAdbBinary();
+  if (!adbBinary) return;
+  const device = new AndroidDeviceManager(adbBinary);
   const devices = await device.listDevices().catch(() => []);
   for (const d of devices) {
     if (d.state !== "device") continue;

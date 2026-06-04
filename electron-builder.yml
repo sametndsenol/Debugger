@@ -3,9 +3,9 @@ productName: Analytics Test
 copyright: Copyright (c) 2026
 asar: true
 
-# Download + stage the standalone mitmdump for this platform before packaging,
-# so the app bundles it and the user never has to install mitmproxy.
-beforeBuild: scripts/fetch-mitmproxy.cjs
+# Download + stage the bundled binaries (mitmdump + adb) for this platform
+# before packaging, so the app ships them and the user installs NOTHING.
+beforeBuild: scripts/before-build.cjs
 
 # Hard-fail the build if mitmdump did not actually land in the packed app.
 # Prevents silently shipping a portable/installer that crashes at runtime
@@ -39,6 +39,11 @@ extraResources:
   # <resources>/mitmproxy/mitmdump[.exe]; the proxy runner prefers it.
   - from: resources-bin/mitmproxy
     to: mitmproxy
+  # Bundled adb (+ Windows DLLs), fetched by beforeBuild. Lands at
+  # <resources>/platform-tools/adb[.exe]; resolveAdbBinary() prefers it so
+  # Android features work with zero user install.
+  - from: resources-bin/platform-tools
+    to: platform-tools
 
 win:
   target:
