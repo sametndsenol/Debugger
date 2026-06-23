@@ -8,7 +8,7 @@ import { ProxyManager } from "./proxy-manager.js";
 import { FirebaseLogcatManager } from "./firebase-logcat-manager.js";
 import { AdbPairManager } from "./adb-pair-manager.js";
 import { SetupServer } from "./server/index.js";
-import { isPortFree } from "../utils/port.js";
+import { isPortFree, findFreePort } from "../utils/port.js";
 import { commandExists } from "../utils/exec.js";
 import { AndroidDeviceManager } from "../device/android-device-manager.js";
 import { resolveAdbBinary } from "../device/adb-path.js";
@@ -69,9 +69,30 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
   }
   if (printTerminalUi) log.info(`LAN IP: ${lan.address} (via ${lan.iface})`);
 
-  // 3. Ports must be free.
-  await assertPortFree(config.proxy.port, "proxy");
-  await assertPortFree(config.setup.webPort, "setup web");
+  // 3. Ports.
+  //    - Proxy port: only required free when WE auto-start the proxy (CLI). In
+  //      the Electron shell the proxy is user-started and the runner kills any
+  //      orphan on the port first, so a busy port here must NOT crash boot
+  //      (that's what made the app "not open" after an unclean shutdown left a
+  //      mitmdump holding the port).
+  //    - Setup web port: if busy (e.g. a previous instance that didn't fully
+  //      quit), fall back to the next free port instead of failing — the app
+  //      window opens regardless; only the local URL/QR port changes.
+  if (autoStartProxy) {
+    await assertPortFree(config.proxy.port, "proxy");
+  }
+  let webPort = config.setup.webPort;
+  if (!(await isPortFree(webPort, config.setup.bindHost === "0.0.0.0" ? "0.0.0.0" : config.setup.bindHost))) {
+    const fallback = await findFreePort(webPort + 1);
+    if (!fallback) {
+      throw new Error(
+        `Setup web port ${webPort} is in use and no free port was found nearby. ` +
+          `Close the other Analytics Test window (or whatever holds the port) and relaunch.`
+      );
+    }
+    if (printTerminalUi) log.warn(`Setup web port ${webPort} busy — using ${fallback} instead.`);
+    webPort = fallback;
+  }
 
   // 4. CA certificate — always ensure a clean, branded, EKU-less CA. We
   //    generate this ourselves (node-forge) rather than letting mitmdump do
@@ -115,7 +136,7 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
 
   const server = new SetupServer({
     bindHost: config.setup.bindHost,
-    webPort: config.setup.webPort,
+    webPort,
     proxyHost: lan.address,
     proxyPort: config.proxy.port,
     lanIp: lan.address,
@@ -127,7 +148,7 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     initialCert: cert,
     reportsDir: resolve(cwd, config.reports.outputDir)
   });
-  if (printTerminalUi) log.step(`Starting setup web server on ${config.setup.bindHost}:${config.setup.webPort}`);
+  if (printTerminalUi) log.step(`Starting setup web server on ${config.setup.bindHost}:${webPort}`);
   await server.start();
 
   // 6. Try emulator auto-proxy if Android focus + an emulator is online.
@@ -144,8 +165,8 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
   // 7. Print URLs + terminal QR.
   const focusPath =
     focus === "android" ? "/setup/android" : focus === "ios" ? "/setup/ios" : "/setup";
-  const setupUrl = `http://${lan.address}:${config.setup.webPort}${focusPath}`;
-  const localUrl = `http://localhost:${config.setup.webPort}${focusPath}`;
+  const setupUrl = `http://${lan.address}:${webPort}${focusPath}`;
+  const localUrl = `http://localhost:${webPort}${focusPath}`;
   const deepLink = `${config.setup.deepLinkScheme}://debug?proxyHost=${encodeURIComponent(
     lan.address
   )}&proxyPort=${config.proxy.port}`;
