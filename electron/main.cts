@@ -49,10 +49,17 @@ if (!singleInstance) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (mainWindow) {
+    // Guard isDestroyed(): during shutdown the window is destroyed but the
+    // process lingers briefly; a second double-click in that window would
+    // otherwise call .show() on a dead object and throw "Object has been
+    // destroyed" (logged on every multi-click). If there's no live window,
+    // bring one back so the click isn't swallowed.
+    if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
+    } else if (!shuttingDown) {
+      void boot();
     }
   });
 
@@ -199,6 +206,16 @@ function loadingPage(): string {
 async function shutdownAndQuit(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  // Release the single-instance lock up front so a double-click made WHILE we
+  // tear down (mitmdump/adb cleanup can take ~1s) launches a fresh instance
+  // instead of being silently swallowed — the main cause of "I had to click
+  // it a few times". A launch during teardown just falls back to a free web
+  // port if ours isn't released yet.
+  try {
+    app.releaseSingleInstanceLock();
+  } catch {
+    /* best-effort */
+  }
   // Failsafe: a hung graceful shutdown (e.g. a socket that won't drain) must
   // never keep the process — and therefore the single-instance lock — alive,
   // or the next launch silently quits and the app "won't open". Force-exit
