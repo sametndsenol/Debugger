@@ -25,8 +25,17 @@ async function refresh() {
       statusText.style.color = '#f87171';
     }
 
-    setText('proxy-host', s.proxy.host + ':' + s.proxy.port);
+    // Show the address the PHONE uses (LAN IP), not the bind host (0.0.0.0).
+    const phoneHost = (s.setup && s.setup.proxyHost) ? s.setup.proxyHost : s.proxy.host;
+    setText('proxy-host', phoneHost + ':' + s.proxy.port);
     setText('captured-count', String(s.proxy.capturedCount));
+
+    // Keep the Connection Info card in sync (IP can change when Wi-Fi changes).
+    if (s.setup) {
+      setText('conn-lan-ip', s.setup.lanIp);
+      setText('conn-proxy-host', s.setup.proxyHost);
+      setText('conn-setup-url', 'http://' + s.setup.lanIp + ':' + s.setup.webPort + '/setup/');
+    }
     
     const lastEvText = s.proxy.lastEvent 
       ? (s.proxy.lastEvent.vendor + '.' + s.proxy.lastEvent.event) 
@@ -196,15 +205,21 @@ export function renderHome(ctx: HomeContext): string {
       </div>
 
       <div class="card">
-        <h2>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-          Connection Info
+        <h2 style="justify-content:space-between;">
+          <span style="display:flex; align-items:center; gap:8px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+            Connection Info
+          </span>
+          <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:5px 10px; font-size:12px;" title="Wi-Fi değiştiyse IP'yi yenile">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+            IP yenile
+          </button>
         </h2>
         <div class="kv">
-          <div>LAN IP</div><div class="copy">${escape(ctx.lanIp)}</div>
-          <div>Proxy Host</div><div class="copy">${escape(ctx.proxyHost)}</div>
+          <div>LAN IP</div><div class="copy" id="conn-lan-ip">${escape(ctx.lanIp)}</div>
+          <div>Proxy Host</div><div class="copy" id="conn-proxy-host">${escape(ctx.proxyHost)}</div>
           <div>Proxy Port</div><div class="copy">${escape(String(ctx.proxyPort))}</div>
-          <div>Setup URL</div><div class="copy">${escape(ctx.setupUrl)}</div>
+          <div>Setup URL</div><div class="copy" id="conn-setup-url">${escape(ctx.setupUrl)}</div>
           <div>CA Cert</div>
           <div>
             <a class="btn secondary" style="padding: 6px 12px; font-size:12px;" href="${escape(ctx.caCertUrl)}" download>

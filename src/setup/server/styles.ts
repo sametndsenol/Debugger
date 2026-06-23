@@ -833,6 +833,37 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
       }
     }
 
+    // Re-detect the machine's LAN IP and update the address the phone uses to
+    // reach the proxy / setup server. Needed when the user switches Wi-Fi (the
+    // IP captured at launch goes stale and the phone can no longer connect, so
+    // events silently stop). On a changed IP we reload so the QR + all
+    // server-rendered addresses regenerate.
+    window.refreshNetwork = async function() {
+      showToast('IP yenileniyor…', 'success');
+      try {
+        const r = await fetch('/api/network/refresh', { method: 'POST' });
+        const d = await r.json();
+        if (!d.ok) {
+          if (window.showPopup) {
+            window.showPopup({ icon: '⚠️', title: 'IP yenilenemedi', message: d.error || 'Bilinmeyen hata' });
+          } else {
+            showToast(d.error || 'IP yenilenemedi', 'error');
+          }
+          return;
+        }
+        if (d.changed) {
+          showToast('LAN IP güncellendi: ' + d.lanIp + ' — sayfa yenileniyor', 'success');
+          setTimeout(() => window.location.reload(), 600);
+        } else {
+          showToast('IP değişmedi: ' + d.lanIp, 'success');
+          if (window.refresh) window.refresh();
+          if (typeof refreshStatus === 'function') refreshStatus();
+        }
+      } catch (e) {
+        showToast('İstek başarısız: ' + e, 'error');
+      }
+    };
+
     async function triggerAutoAdbProxy() {
       showToast('Configuring emulator proxy...', 'success');
       try {

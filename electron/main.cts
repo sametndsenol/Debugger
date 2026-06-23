@@ -5,10 +5,13 @@
 //      focuses the existing window instead of starting a second proxy.
 //   2. Bootstraps a user-data directory with a default config on first
 //      launch (similar to `analytics-test init`, but minimal).
-//   3. Dynamically imports the compiled ESM setup wizard from dist/ and
-//      boots it in server-only mode (no auto-proxy, no terminal UI).
-//   4. Opens a BrowserWindow pointed at the local setup server's home
-//      page, which the user can use just like the CLI's web wizard.
+//   3. Opens the BrowserWindow IMMEDIATELY with a loading screen so the
+//      user sees something the moment they double-click — booting the
+//      wizard (port checks, CA cert, proxy availability) can take a couple
+//      of seconds and a blank/no window felt like "the app won't open".
+//   4. Dynamically imports the compiled ESM setup wizard from dist/ and
+//      boots it in server-only mode (no auto-proxy, no terminal UI), then
+//      navigates the already-visible window to the setup home page.
 //   5. On quit, gracefully shuts the wizard down so mitmproxy and adb
 //      proxy state are cleaned up.
 
@@ -85,50 +88,9 @@ async function boot(): Promise<void> {
     await shell.openExternal(url);
   });
 
-  // Resolve the mitmproxy capture script. In dev it lives next to the
-  // compiled wizard (dist/proxy/capture-script.py). When packaged it's
-  // copied via extraResources to <resourcesPath>/capture-script.py so it
-  // can be read from disk by the external mitmdump process.
-  const proxyScriptPath = app.isPackaged
-    ? join(process.resourcesPath, "capture-script.py")
-    : resolve(__dirname, "..", "dist", "proxy", "capture-script.py");
-
-  let setupUrl: string;
-  try {
-    const { wizard: wizardMod, loader } = await loadWizardModules();
-    const config = await loader.loadConfig(undefined, bootstrapPaths.cwd);
-    wizard = await wizardMod.startWizard({
-      cwd: bootstrapPaths.cwd,
-      config,
-      focus: "device",
-      autoStartProxy: false,
-      printTerminalUi: false,
-      proxyScriptPath
-    });
-    // Use localhost — the BrowserWindow runs on the same machine, no LAN
-    // round-trip needed. The setup pages still surface the LAN URL for
-    // the phone to scan.
-    setupUrl = wizard.localUrl.replace(/\/setup\/?$/, "/");
-  } catch (err) {
-    setupUrl = "about:blank";
-    const message = (err as Error).message;
-    logToFile(`wizard boot FAILED: ${(err as Error).stack ?? message}`);
-    // Fall back to a friendly inline error page when the wizard fails to
-    // boot. Most likely cause: webPort (9080) already in use, or another
-    // copy of analytics-test still running.
-    setupUrl =
-      "data:text/html;charset=utf-8," +
-      encodeURIComponent(`<!DOCTYPE html><meta charset="utf-8" />
-<title>analytics-test — failed to start</title>
-<style>body{font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;margin:40px;color:#111}
-pre{background:#fee2e2;color:#7f1d1d;padding:12px;border-radius:6px;white-space:pre-wrap}</style>
-<h1>analytics-test could not start the setup server</h1>
-<pre>${escapeHtml(message)}</pre>
-<p>Most likely the configured setup port (9080) is in use. Edit
-<code>${escapeHtml(bootstrapPaths.configPath)}</code> and change <code>setup.webPort</code>.
-Then quit and relaunch the app.</p>`);
-  }
-
+  // 1. Create + show the window FIRST, with a loading screen, so the user
+  //    sees immediate feedback on double-click. The wizard boot below can
+  //    take a couple of seconds (port checks, CA cert gen, etc.).
   mainWindow = new BrowserWindow({
     width: 1100,
     height: 760,
@@ -160,7 +122,78 @@ Then quit and relaunch the app.</p>`);
     mainWindow?.show();
   });
 
+  await mainWindow.loadURL(loadingPage());
+
+  // 2. Boot the wizard, then swap the loading screen for the real page.
+  //    Resolve the mitmproxy capture script. In dev it lives next to the
+  //    compiled wizard (dist/proxy/capture-script.py). When packaged it's
+  //    copied via extraResources to <resourcesPath>/capture-script.py so it
+  //    can be read from disk by the external mitmdump process.
+  const proxyScriptPath = app.isPackaged
+    ? join(process.resourcesPath, "capture-script.py")
+    : resolve(__dirname, "..", "dist", "proxy", "capture-script.py");
+
+  let setupUrl: string;
+  try {
+    const { wizard: wizardMod, loader } = await loadWizardModules();
+    const config = await loader.loadConfig(undefined, bootstrapPaths.cwd);
+    wizard = await wizardMod.startWizard({
+      cwd: bootstrapPaths.cwd,
+      config,
+      focus: "device",
+      autoStartProxy: false,
+      printTerminalUi: false,
+      proxyScriptPath
+    });
+    // Use localhost — the BrowserWindow runs on the same machine, no LAN
+    // round-trip needed. The setup pages still surface the LAN URL for
+    // the phone to scan.
+    setupUrl = wizard.localUrl.replace(/\/setup\/?$/, "/");
+  } catch (err) {
+    const message = (err as Error).message;
+    logToFile(`wizard boot FAILED: ${(err as Error).stack ?? message}`);
+    // Fall back to a friendly inline error page when the wizard fails to
+    // boot. Most likely cause: webPort (9080) already in use, or another
+    // copy of analytics-test still running.
+    setupUrl =
+      "data:text/html;charset=utf-8," +
+      encodeURIComponent(`<!DOCTYPE html><meta charset="utf-8" />
+<title>analytics-test — failed to start</title>
+<style>body{font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;margin:40px;color:#111}
+pre{background:#fee2e2;color:#7f1d1d;padding:12px;border-radius:6px;white-space:pre-wrap}</style>
+<h1>analytics-test could not start the setup server</h1>
+<pre>${escapeHtml(message)}</pre>
+<p>Most likely the configured setup port (9080) is in use. Edit
+<code>${escapeHtml(bootstrapPaths.configPath)}</code> and change <code>setup.webPort</code>.
+Then quit and relaunch the app.</p>`);
+  }
+
+  // The user may have closed the loading window while the wizard was booting.
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   await mainWindow.loadURL(setupUrl);
+}
+
+function loadingPage(): string {
+  return (
+    "data:text/html;charset=utf-8," +
+    encodeURIComponent(`<!DOCTYPE html><html><head><meta charset="utf-8" />
+<title>Analytics Test</title>
+<style>
+  html,body{height:100%;margin:0}
+  body{background:#030712;color:#e5e7eb;font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;
+       display:flex;align-items:center;justify-content:center;flex-direction:column;gap:22px}
+  .spinner{width:46px;height:46px;border-radius:50%;border:4px solid rgba(148,163,184,.25);
+           border-top-color:#38bdf8;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  h1{font-size:18px;font-weight:600;margin:0;letter-spacing:.2px}
+  p{margin:0;color:#94a3b8;font-size:13px}
+</style></head>
+<body>
+  <div class="spinner"></div>
+  <h1>Analytics Test başlatılıyor…</h1>
+  <p>Proxy ve kurulum sunucusu hazırlanıyor</p>
+</body></html>`)
+  );
 }
 
 async function shutdownAndQuit(): Promise<void> {

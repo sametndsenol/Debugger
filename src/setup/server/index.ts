@@ -22,6 +22,7 @@ import type { CaCertInfo } from "../ca-cert.js";
 import { inspectCaCert } from "../ca-cert.js";
 import { AndroidDeviceManager } from "../../device/android-device-manager.js";
 import { renderQr } from "../qr.js";
+import { pickPrimaryLanIp } from "../lan-ip.js";
 
 export type SetupServerOptions = {
   bindHost: string;
@@ -318,6 +319,42 @@ export class SetupServer {
         handler: async (_req, res) => {
           this.opts.proxy.clearLiveBuffer();
           sendJson(res, 200, { ok: true });
+        }
+      },
+      {
+        // Re-detect the LAN IP and update the address the phone uses to reach
+        // the proxy / setup server. The IP is picked once at launch; if the
+        // user switches Wi-Fi it goes stale and the phone silently stops
+        // reaching the proxy. This lets the UI refresh it without restarting.
+        method: "POST",
+        path: "/api/network/refresh",
+        handler: async (_req, res) => {
+          const lan = pickPrimaryLanIp();
+          if (!lan) {
+            sendJson(res, 200, {
+              ok: false,
+              error: "Kullanılabilir LAN IPv4 bulunamadı. Wi-Fi'ye bağlanıp tekrar dene.",
+              lanIp: this.opts.lanIp,
+              proxyHost: this.opts.proxyHost,
+              proxyPort: this.opts.proxyPort
+            });
+            return;
+          }
+          const changed = lan.address !== this.opts.lanIp;
+          this.opts.lanIp = lan.address;
+          this.opts.proxyHost = lan.address;
+          // Rebuild the cached page context so freshly rendered pages (and the
+          // QR) use the new IP immediately.
+          this.contextCache = buildContext(this.opts, await inspectCaCert());
+          sendJson(res, 200, {
+            ok: true,
+            changed,
+            lanIp: lan.address,
+            proxyHost: lan.address,
+            proxyPort: this.opts.proxyPort,
+            iface: lan.iface,
+            setupUrl: `http://${lan.address}:${this.opts.webPort}/setup/`
+          });
         }
       },
       {

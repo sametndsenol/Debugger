@@ -28,8 +28,16 @@ async function refreshStatus() {
       proxyPill.textContent = d.proxy.running ? 'running' : 'stopped';
     }
     
-    setText('proxy-host', d.proxy.host + ':' + d.proxy.port);
+    // Show the address the PHONE connects to (LAN IP), not the bind host.
+    const phoneHost = (d.setup && d.setup.proxyHost) ? d.setup.proxyHost : d.proxy.host;
+    setText('proxy-host', phoneHost + ':' + d.proxy.port);
     setText('captured-count', String(d.proxy.capturedCount));
+    // Keep any proxy-host / lan-ip / setup-url fields on the page in sync so a
+    // Wi-Fi change is reflected after an "IP yenile".
+    if (d.setup) {
+      document.querySelectorAll('[data-conn="proxy-host"]').forEach(function(el){ el.textContent = d.setup.proxyHost; });
+      document.querySelectorAll('[data-conn="lan-ip"]').forEach(function(el){ el.textContent = d.setup.lanIp; });
+    }
     
     const lastEvText = d.proxy.lastEvent
       ? (d.proxy.lastEvent.vendor + '.' + d.proxy.lastEvent.event + ' @ ' + new Date(d.proxy.lastEvent.receivedAt).toLocaleTimeString())
@@ -529,6 +537,12 @@ export async function renderPicker(ctx: SetupContext): Promise<string> {
         </div>
         <div style="text-align:center;">
           <div class="copy">${escape(ctx.setupUrl)}</div>
+          <div style="margin-top:12px;">
+            <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:6px 12px; font-size:12px;" title="Wi-Fi değiştiyse IP'yi yenile">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+              IP yenile (Wi-Fi değiştiysen)
+            </button>
+          </div>
         </div>
       </div>
 
@@ -654,10 +668,17 @@ export async function renderIosPage(ctx: SetupContext): Promise<string> {
             <div class="qr-container">${setupQr.svg}</div>
             <div class="kv" style="flex:1; min-width:240px;">
               <div>Setup URL</div><div class="copy">${escape(ctx.setupUrl + "ios")}</div>
-              <div>LAN IP</div><div><code>${escape(ctx.lanIp)}</code></div>
-              <div>Proxy Host</div><div class="copy">${escape(ctx.proxyHost)}</div>
+              <div>LAN IP</div><div><code data-conn="lan-ip">${escape(ctx.lanIp)}</code></div>
+              <div>Proxy Host</div><div class="copy" data-conn="proxy-host">${escape(ctx.proxyHost)}</div>
               <div>Proxy Port</div><div class="copy">${escape(String(ctx.proxyPort))}</div>
             </div>
+          </div>
+          <div style="margin-top:14px;">
+            <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:6px 12px; font-size:12px;" title="Wi-Fi değiştiyse IP'yi yenile">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+              IP yenile
+            </button>
+            <span style="font-size:11px; color:var(--text-muted); margin-left:8px;">Wi-Fi değiştirdiysen bas — proxy adresi ve QR güncellenir.</span>
           </div>
         </div>
 
@@ -694,7 +715,7 @@ export async function renderIosPage(ctx: SetupContext): Promise<string> {
           <ol style="color:#cbd5e1; font-size:13px; padding-left:18px; line-height:1.6;">
             <li>Go to <strong>Settings → Wi-Fi</strong>. Tap the (i) info button next to your Wi-Fi name.</li>
             <li>Scroll down and select <strong>HTTP Proxy → Configure Proxy → Manual</strong>.</li>
-            <li>Server: <span class="copy">${escape(ctx.proxyHost)}</span></li>
+            <li>Server: <span class="copy" data-conn="proxy-host">${escape(ctx.proxyHost)}</span></li>
             <li>Port: <span class="copy">${escape(String(ctx.proxyPort))}</span></li>
             <li>Leave authentication <strong>OFF</strong>. Tap Save.</li>
           </ol>
