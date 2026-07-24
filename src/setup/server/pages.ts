@@ -450,6 +450,52 @@ async function installSystemCert() {
   }
 }
 
+// One-click emulator prep: everything the PROXY path needs so ALL vendors
+// (Adjust, AppsFlyer, Facebook, …) come through — not just Firebase (which
+// arrives via logcat). Runs: start proxy → set emulator proxy → install
+// system CA. Emulators are userdebug, so 'adb root' + system cert works.
+async function prepareEmulator() {
+  const btn = document.getElementById('prep-emu-btn');
+  const out = document.getElementById('install-cert-result');
+  if (!btn) return;
+  btn.disabled = true;
+  const orig = btn.innerHTML;
+  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Hazırlanıyor...';
+  if (out) { out.style.display = 'block'; out.textContent = ''; }
+  const log = function (line) { if (out) out.textContent += line + '\\n'; };
+  try {
+    // 1. Proxy
+    log('1/3 Proxy başlatılıyor…');
+    try {
+      const pr = await (await fetch('/api/proxy/start', { method: 'POST' })).json();
+      log(pr.ok === false ? ('   ⚠ ' + (pr.error || 'başlatılamadı')) : ('   ✓ proxy ' + (pr.host || '') + ':' + (pr.port || '')));
+    } catch (e) { log('   ⚠ ' + e); }
+    // 2. Emulator proxy
+    log('2/3 Emülatör proxy ayarı (10.0.2.2)…');
+    try {
+      const sp = await (await fetch('/api/adb/set-proxy', { method: 'POST' })).json();
+      log(sp.ok ? ('   ✓ ' + (sp.serial || '')) : ('   ⚠ ' + (sp.error || 'ayarlanamadı')));
+    } catch (e) { log('   ⚠ ' + e); }
+    // 3. System CA
+    log('3/3 Sistem CA sertifikası kuruluyor…');
+    try {
+      const ci = await (await fetch('/api/android/install-cert', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ serial: selectedSerial() })
+      })).json();
+      if (ci.ok) log('   ✓ kuruldu (' + (ci.method || '') + ', Android ' + (ci.androidRelease || '?') + ')');
+      else log('   ⚠ ' + (ci.error || 'root alınamadı') + '\\n' + (ci.output || ''));
+      log('\\n→ Şimdi test ettiğin uygulamayı TAMAMEN kapatıp yeniden aç. ' +
+          'Live debug\\'de Adjust / AppsFlyer / Facebook sekmelerine bak.');
+      showToast(ci.ok ? 'Emülatör hazır — uygulamayı yeniden başlat' : 'CA kurulamadı, çıktıya bak', ci.ok ? 'success' : 'error');
+    } catch (e) { log('   ⚠ ' + e); }
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = orig;
+    refreshStatus();
+  }
+}
+
 var packagesLoadedFor = '';
 async function loadPackages(silent) {
   const dl = document.getElementById('fb-package-list');
@@ -698,7 +744,11 @@ export async function renderAndroidPage(ctx: SetupContext): Promise<string> {
         <li>Uygulamayı tamamen kapatıp aç → <a href="/live">Live debug</a>'da Adjust/AppsFlyer sekmelerine bak.</li>
       </ol>
       <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
-        <button id="install-cert-btn" onclick="installSystemCert()">CA'yı sisteme kur (root)</button>
+        <button id="prep-emu-btn" onclick="prepareEmulator()">⚡ Emülatörü tam hazırla (proxy + sistem CA)</button>
+      </div>
+      <div style="font-size:11px; color:var(--text-muted); margin:8px 0 4px;">Tek tık: proxy başlat + emülatör proxy'si + sistem CA. Emülatör (userdebug) için en pratiği bu. Fiziksel rootlu cihazda ayrı ayrı da yapabilirsin:</div>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+        <button class="btn secondary" id="install-cert-btn" onclick="installSystemCert()" style="font-size:12px;">CA'yı sisteme kur (root)</button>
         <button class="btn secondary" onclick="runAutoAdbProxy()" style="font-size:12px;">Emülatör proxy'sini ayarla</button>
         <a class="btn secondary" href="${escape(ctx.caCertUrl)}" download style="font-size:12px; padding:8px 12px;">CA .cer indir</a>
       </div>
