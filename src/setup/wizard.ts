@@ -146,7 +146,8 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     adbPair,
     androidPackageName: config.android.packageName,
     initialCert: cert,
-    reportsDir: resolve(cwd, config.reports.outputDir)
+    reportsDir: resolve(cwd, config.reports.outputDir),
+    adbBinary: adbBinary ?? undefined
   });
   if (printTerminalUi) log.step(`Starting setup web server on ${config.setup.bindHost}:${webPort}`);
   await server.start();

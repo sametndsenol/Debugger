@@ -23,6 +23,7 @@ import { inspectCaCert } from "../ca-cert.js";
 import { AndroidDeviceManager } from "../../device/android-device-manager.js";
 import { renderQr } from "../qr.js";
 import { pickPrimaryLanIp } from "../lan-ip.js";
+import { androidSystemCertHash } from "../android-ca.js";
 
 export type SetupServerOptions = {
   bindHost: string;
@@ -43,6 +44,9 @@ export type SetupServerOptions = {
   /** Absolute path to the run-output directory. Retained for callers that
    *  configure an output location; the server no longer serves report views. */
   reportsDir: string;
+  /** adb binary to use for device endpoints. Defaults to PATH "adb"; the
+   *  wizard passes the bundled adb so these work with zero user install. */
+  adbBinary?: string;
 };
 
 export class SetupServer {
@@ -53,7 +57,7 @@ export class SetupServer {
 
   constructor(opts: SetupServerOptions) {
     this.opts = opts;
-    this.device = new AndroidDeviceManager();
+    this.device = new AndroidDeviceManager(opts.adbBinary);
     this.contextCache = buildContext(opts, opts.initialCert);
   }
 
@@ -511,6 +515,36 @@ export class SetupServer {
             }
             const r = await this.device.connect(hostPort);
             sendJson(res, 200, { ok: r.ok, output: r.output });
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: (err as Error).message });
+          }
+        }
+      },
+      { method: "POST", path: "/api/android/install-cert", handler: async (req, res) => {
+          // Install our CA into the device SYSTEM trust store (rooted devices).
+          // This is what makes Adjust/Firebase HTTPS decryptable — those apps
+          // ignore user-installed certs on Android 7+. Mirrors HTTP Toolkit.
+          try {
+            const body = await readRequestBody(req);
+            let serial: string | undefined;
+            try {
+              serial = String((JSON.parse(body || "{}") as { serial?: string }).serial ?? "").trim() || undefined;
+            } catch {
+              /* empty body — auto-pick the single connected device */
+            }
+            const device = await this.device.ensureDevice(serial);
+            const cert = await inspectCaCert();
+            if (!cert.present) {
+              sendJson(res, 200, {
+                ok: false,
+                error: "CA sertifikası henüz üretilmemiş. Kurulum sihirbazını bir kez aç, sonra tekrar dene."
+              });
+              return;
+            }
+            const pem = await readFile(cert.pemPath, "utf8");
+            const hash = androidSystemCertHash(pem);
+            const r = await this.device.installSystemCert(device.serial, cert.pemPath, hash);
+            sendJson(res, 200, { serial: device.serial, hash, ...r });
           } catch (err) {
             sendJson(res, 200, { ok: false, error: (err as Error).message });
           }

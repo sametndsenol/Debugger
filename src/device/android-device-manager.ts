@@ -1,6 +1,10 @@
 import { execa, type Subprocess } from "execa";
 import { createInterface } from "node:readline";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { run, tryRun, ExecError } from "../utils/exec.js";
+import { systemCertInstallScript } from "../setup/android-ca.js";
 import type { DeviceInfo, DeviceManager, LogcatHandle } from "./device-manager.js";
 
 export class AndroidDeviceManager implements DeviceManager {
@@ -239,6 +243,89 @@ export class AndroidDeviceManager implements DeviceManager {
       }
     }
     return scan;
+  }
+
+  /** `getprop <key>` — returns the trimmed value or "" if unavailable. */
+  async getProp(serial: string, key: string): Promise<string> {
+    const res = await tryRun(this.adb, ["-s", serial, "shell", "getprop", key]);
+    return res ? res.stdout.trim() : "";
+  }
+
+  /**
+   * Install a CA certificate into the device's SYSTEM trust store so apps that
+   * only trust system CAs (Adjust, Firebase, most SDKs on Android 7+) accept
+   * the mitmproxy MITM. Requires root (adb root on userdebug/eng builds, or su
+   * on a Magisk-rooted device). Non-destructive: uses a tmpfs overlay that's
+   * gone on reboot — the real /system partition is untouched.
+   *
+   * `hash` is the OpenSSL subject_hash_old (see androidSystemCertHash); the
+   * cert lands as /system/etc/security/cacerts/<hash>.0.
+   */
+  async installSystemCert(
+    serial: string,
+    pemPath: string,
+    hash: string
+  ): Promise<{ ok: boolean; rooted: boolean; androidRelease: string; method: string; output: string }> {
+    const androidRelease = await this.getProp(serial, "ro.build.version.release");
+    const log: string[] = [];
+
+    // 1. Push the cert (named by its hash) and the install script to the device.
+    const remoteCert = `/data/local/tmp/${hash}.0`;
+    const pushCert = await tryRun(this.adb, ["-s", serial, "push", pemPath, remoteCert]);
+    log.push(pushCert ? `push cert → ${remoteCert}` : "cert push FAILED");
+    if (!pushCert) {
+      return { ok: false, rooted: false, androidRelease, method: "none", output: log.join("\n") };
+    }
+    const scriptLocal = join(tmpdir(), "ac-install-cert.sh");
+    await writeFile(scriptLocal, systemCertInstallScript(), "utf8");
+    const remoteScript = "/data/local/tmp/ac-install-cert.sh";
+    await tryRun(this.adb, ["-s", serial, "push", scriptLocal, remoteScript]);
+
+    // 2. Try to gain root. `adb root` works on userdebug/eng builds; on a
+    //    production build rooted with Magisk it fails but `su` is available.
+    let rooted = false;
+    let method = "";
+    const adbRoot = await tryRun(this.adb, ["-s", serial, "root"]);
+    const rootMsg = adbRoot ? `${adbRoot.stdout}\n${adbRoot.stderr}`.trim() : "";
+    if (rootMsg) log.push(`adb root: ${rootMsg}`);
+    if (adbRoot && !/cannot run as root|not allowed|production/i.test(rootMsg)) {
+      // Give adbd a moment to restart as root, then reconnect.
+      await new Promise((r) => setTimeout(r, 1500));
+      await tryRun(this.adb, ["-s", serial, "wait-for-device"]);
+      const asRoot = await tryRun(this.adb, ["-s", serial, "shell", "id"]);
+      if (asRoot && /uid=0/.test(asRoot.stdout)) {
+        rooted = true;
+        method = "adb root";
+      }
+    }
+
+    // 3. Run the install script as root.
+    let runRes;
+    if (rooted) {
+      runRes = await tryRun(this.adb, ["-s", serial, "shell", "sh", remoteScript, hash]);
+    } else {
+      // Fall back to su (Magisk). `su -c '<cmd>'` runs the command as root.
+      method = "su";
+      runRes = await tryRun(this.adb, [
+        "-s",
+        serial,
+        "shell",
+        "su",
+        "-c",
+        `sh ${remoteScript} ${hash}`
+      ]);
+    }
+    const runOut = runRes ? `${runRes.stdout}\n${runRes.stderr}`.trim() : "(komut çalışmadı)";
+    log.push(`install (${method || "su"}):\n${runOut}`);
+
+    // Restore adbd to non-root so later normal adb calls behave predictably.
+    if (rooted) await tryRun(this.adb, ["-s", serial, "unroot"]);
+
+    const ok = /AC_OK/.test(runOut);
+    if (!ok && /su:.*not found|inaccessible|permission denied/i.test(runOut)) {
+      log.push("→ Root alınamadı. Cihaz gerçekten rootlu mu? Magisk'te 'su' izni ver.");
+    }
+    return { ok, rooted: rooted || method === "su", androidRelease, method: method || "su", output: log.join("\n") };
   }
 
   /** Installed packages on the device. `thirdPartyOnly` excludes system apps. */

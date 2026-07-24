@@ -404,6 +404,52 @@ async function manualConnect() {
   finally { refreshStatus(); }
 }
 
+// Install our CA into the device's SYSTEM trust store (rooted devices). This
+// is what lets the proxy decrypt Adjust / Firebase / other SDK HTTPS — those
+// apps ignore user-installed certs on Android 7+, so nothing is captured
+// without a system cert (the reason traffic shows in HTTP Toolkit but not
+// here on a rooted phone).
+async function installSystemCert() {
+  const btn = document.getElementById('install-cert-btn');
+  const out = document.getElementById('install-cert-result');
+  if (!btn) return;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Kuruluyor...';
+  if (out) { out.style.display = 'block'; out.textContent = 'Cihaza push ediliyor, root isteniyor…'; }
+  try {
+    const r = await fetch('/api/android/install-cert', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ serial: selectedSerial() })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      showToast('CA sistem sertifikası olarak kuruldu ✓', 'success');
+    } else {
+      showToast('Kurulamadı: ' + (d.error || 'root alınamadı'), 'error');
+    }
+    if (out) {
+      let txt = (d.ok ? '✓ BAŞARILI' : '✗ BAŞARISIZ') + '\\n';
+      if (d.androidRelease) txt += 'Android sürümü: ' + d.androidRelease + '\\n';
+      if (d.method) txt += 'Yöntem: ' + d.method + '\\n';
+      if (d.hash) txt += 'Sertifika dosyası: ' + d.hash + '.0\\n';
+      txt += '\\n' + (d.output || d.error || '');
+      if (d.ok) {
+        txt += '\\n\\n→ Uygulamayı TAMAMEN kapatıp yeniden aç (arka plandan da çıkar). ' +
+               'Proxy\\'yi ayarlamayı unutma. Android 14+ ise sistem store APEX\\'e taşındı; ' +
+               'çalışmazsa Magisk cert modülü gerekebilir.';
+      }
+      out.textContent = txt;
+    }
+  } catch (e) {
+    showToast('İstek başarısız: ' + e, 'error');
+    if (out) out.textContent = 'İstek başarısız: ' + e;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = 'CA\\'yı sisteme kur (root)';
+    refreshStatus();
+  }
+}
+
 var packagesLoadedFor = '';
 async function loadPackages(silent) {
   const dl = document.getElementById('fb-package-list');
@@ -635,6 +681,28 @@ export async function renderAndroidPage(ctx: SetupContext): Promise<string> {
           <p style="color:var(--text-muted); font-size:13px; margin:0 0 4px; line-height:1.5;">Telefonda uygulamayı aç, birkaç ekran gezin. Event'ler aşağıdaki sayaçta artmalı; detay için <a href="/live">Live debug</a>'a bak (Firebase sekmesi).</p>
         </div>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+        Rootlu cihaz — tüm SDK'ları proxy ile yakala
+      </h2>
+      <p style="color:var(--text-muted); font-size:13px; line-height:1.6; margin:0 0 12px;">
+        Yukarıdaki Firebase yöntemi sadece Firebase/GA4'ü logcat'ten okur. <strong>Adjust, AppsFlyer, Facebook</strong> vb. için proxy şart — ama Android 7+ uygulamaları <strong>kullanıcı</strong> sertifikasına güvenmez, o yüzden HTTP Toolkit'te gelip burada gelmiyordu. Cihazın rootluysa CA'mızı <strong>sistem</strong> sertifikası olarak kurarsak (HTTP Toolkit'in yaptığı gibi) tüm SDK HTTPS'i çözülür.
+      </p>
+      <ol style="color:#cbd5e1; font-size:13px; padding-left:18px; line-height:1.7; margin:0 0 14px;">
+        <li>Cihazı yukarıdan bağla (USB / kablosuz), rootlu olmalı.</li>
+        <li><strong>CA'yı sisteme kur</strong>'a bas (adb root veya Magisk su kullanır).</li>
+        <li>Proxy'yi ayarla: emülatörde otomatik, fiziksel cihazda Wi-Fi proxy <code>${escape(ctx.proxyHost)}:${escape(String(ctx.proxyPort))}</code>.</li>
+        <li>Uygulamayı tamamen kapatıp aç → <a href="/live">Live debug</a>'da Adjust/AppsFlyer sekmelerine bak.</li>
+      </ol>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+        <button id="install-cert-btn" onclick="installSystemCert()">CA'yı sisteme kur (root)</button>
+        <button class="btn secondary" onclick="runAutoAdbProxy()" style="font-size:12px;">Emülatör proxy'sini ayarla</button>
+        <a class="btn secondary" href="${escape(ctx.caCertUrl)}" download style="font-size:12px; padding:8px 12px;">CA .cer indir</a>
+      </div>
+      <div id="install-cert-result" style="display:none; font-size:12px; color:var(--text-muted); margin-top:12px; white-space:pre-wrap; font-family:monospace; background:rgba(0,0,0,0.2); border:1px solid var(--border-color); border-radius:6px; padding:12px;"></div>
     </div>
 
     <div class="card">

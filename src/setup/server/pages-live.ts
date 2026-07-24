@@ -421,6 +421,69 @@ function renderGroup(group) {
   '</details>';
 }
 
+// --- Raw request body (so normal POSTs show their payload) ---------------
+function decodeB64Utf8(b64) {
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch (e) { return null; }
+}
+function looksBinary(s) {
+  const n = Math.min(s.length, 512);
+  let bad = 0;
+  for (let i = 0; i < n; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 0xfffd) bad++;
+    else if (c < 9 || (c > 13 && c < 32)) bad++;
+  }
+  return n > 0 && bad / n > 0.05;
+}
+function renderBodyRows(text) {
+  const t = text.trim();
+  // JSON?
+  if (t.charAt(0) === '{' || t.charAt(0) === '[') {
+    try { return { kind: 'json', html: '<pre class="json-pre">' + highlightJson(JSON.parse(t)) + '</pre>' }; }
+    catch (e) { /* not JSON */ }
+  }
+  // form-urlencoded (key=value&key=value)?
+  if (t.indexOf('=') > -1 && /^[^\\s]+=[^\\s]*(&[^\\s]+=[^\\s]*)*$/.test(t)) {
+    const rows = t.split('&').map(function (p) {
+      const i = p.indexOf('=');
+      let k = i < 0 ? p : p.slice(0, i);
+      let v = i < 0 ? '' : p.slice(i + 1);
+      try { k = decodeURIComponent(k.replace(/\\+/g, ' ')); } catch (e) {}
+      try { v = decodeURIComponent(v.replace(/\\+/g, ' ')); } catch (e) {}
+      return '<tr ' + rowCopyAttrs(k, v) + '><td><code>' + escapeHtml(k) + '</code></td><td>' + renderValueCell(v) + '</td></tr>';
+    }).join('');
+    return { kind: 'form', html: '<table class="param-table"><tbody>' + rows + '</tbody></table>' };
+  }
+  return { kind: 'text', html: '<pre class="json-pre">' + escapeHtml(text) + '</pre>' };
+}
+function renderRawBody(evt) {
+  const raw = evt.raw || {};
+  let text = raw.bodyText;
+  if (!text && raw.bodyBase64) text = decodeB64Utf8(raw.bodyBase64);
+  const approxBytes = raw.bodyBase64 ? Math.floor(raw.bodyBase64.length * 3 / 4) : (text ? text.length : 0);
+  if (!text) return '';
+  let inner, label;
+  if (looksBinary(text)) {
+    label = 'ikili';
+    inner = '<div style="color:var(--text-muted); font-size:12px; padding:8px 12px;">[ikili veri · ~' + approxBytes + ' bayt] — yapısal parametreler yukarıda çözüldü.</div>';
+  } else {
+    const b = renderBodyRows(text);
+    label = b.kind;
+    inner = b.html;
+  }
+  return '<details class="param-group" open>' +
+    '<summary><span class="group-icon">📄</span>' +
+      '<span class="group-title">Ham İstek Gövdesi</span>' +
+      '<span class="badge-count">' + label + '</span>' +
+    '</summary>' + inner +
+  '</details>';
+}
+
 function render() {
   const list = $('event-list');
   const filtered = state.events.filter(matchesSearch);
@@ -471,6 +534,8 @@ function render() {
       const groups = groupParams(evt.vendor, evt.params || {});
       const groupsHtml = groups.map(renderGroup).join('');
       const totalParams = Object.keys(evt.params || {}).length;
+      const method = (evt.raw && evt.raw.method) || '';
+      const rawBodyHtml = renderRawBody(evt);
 
       $('detail').innerHTML =
         '<div class="kv" style="border-bottom:1px solid rgba(255,255,255,0.05); padding-bottom:16px; margin-bottom:16px;">' +
@@ -478,7 +543,7 @@ function render() {
           '<div>Event Name</div><div style="font-size:15px; font-weight:700; color:#fff;">' + escapeHtml(evt.event) + '</div>' +
           '<div>Received At</div><div>' + (evt.receivedAt ? new Date(evt.receivedAt).toLocaleString() : '') + '</div>' +
           '<div>Host</div><div><code>' + escapeHtml((evt.raw && evt.raw.host) || '') + '</code></div>' +
-          '<div>Path</div><div><code style="word-break:break-all; color:#93c5fd;">' + escapeHtml((evt.raw && evt.raw.path) || '') + '</code></div>' +
+          '<div>Path</div><div><code style="word-break:break-all; color:#93c5fd;">' + (method ? escapeHtml(method) + ' ' : '') + escapeHtml((evt.raw && evt.raw.path) || '') + '</code></div>' +
           (evt.user && evt.user.id ? '<div>User ID</div><div><code>' + escapeHtml(evt.user.id) + '</code></div>' : '') +
           (evt.revenue && evt.revenue.value != null ? '<div>Revenue</div><div style="color:#34d399; font-weight:600;">' + evt.revenue.value + ' ' + (evt.revenue.currency || '') + '</div>' : '') +
         '</div>' +
@@ -486,7 +551,7 @@ function render() {
           '<h3 style="margin:0; border:0; padding:0; font-size:12px;">Parameters (' + totalParams + ')</h3>' +
           '<button class="btn secondary" style="padding:4px 8px; font-size:11px;" data-json="' + escapeHtml(JSON.stringify(evt.params)) + '" onclick="copyParams(this)">Copy JSON</button>' +
         '</div>' +
-        '<div class="param-groups">' + groupsHtml + '</div>';
+        '<div class="param-groups">' + groupsHtml + rawBodyHtml + '</div>';
     }
   }
 }
