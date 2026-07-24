@@ -2,8 +2,32 @@
   "name": "analytics-test",
   "productName": "Analytics Test",
   "version": "0.1.0",
-  "description": "Automated analytics SDK event testing for native mobile apps (Firebase, GA4, Adjust).",
+  "description": "Open-source desktop tool to capture and inspect mobile analytics SDK traffic (Firebase, GA4, Adjust, AppsFlyer, Facebook, TikTok, Insider, Amplitude) from iOS and Android devices.",
   "type": "module",
+  "license": "Apache-2.0",
+  "author": "sametndsenol",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sametndsenol/Debugger.git"
+  },
+  "homepage": "https://github.com/sametndsenol/Debugger#readme",
+  "bugs": {
+    "url": "https://github.com/sametndsenol/Debugger/issues"
+  },
+  "keywords": [
+    "analytics",
+    "mobile",
+    "firebase",
+    "ga4",
+    "adjust",
+    "appsflyer",
+    "facebook",
+    "mitmproxy",
+    "android",
+    "ios",
+    "debugging",
+    "electron"
+  ],
   "main": "dist-electron/main.cjs",
   "bin": {
     "analytics-test": "./dist/cli/index.js"

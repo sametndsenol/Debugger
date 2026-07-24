@@ -1,410 +1,278 @@
-# analytics-test
+# Analytics Test
 
-Automated analytics SDK event testing for native Android and iOS apps.
-Drives the app via Maestro, captures network traffic with mitmproxy,
-normalizes vendor payloads (Firebase Analytics, GA4, Adjust), validates
-them against a YAML expectation file, and emits a JSON + standalone HTML
-report.
+**A free, open-source desktop tool for inspecting mobile analytics SDK traffic — live.**
 
-There are two ways to use it: a **CLI** (`analytics-test ...`) and a
-**desktop app** (Windows .exe — installer or portable). Both share the
-same setup wizard and reports. The desktop app is built for users who
-shouldn't have to open a terminal; it boots the same local web wizard
-the CLI does, just inside an Electron window. See
-[docs/desktop-app.md](docs/desktop-app.md) for the desktop quickstart
-and `npm run dist` for building the installer.
+Point your phone (or emulator) at it and watch every analytics event fly by,
+already decoded and grouped: Firebase, GA4, Adjust, AppsFlyer, Meta/Facebook,
+TikTok, Insider, Amplitude — plus a raw view for everything else. It's the kind
+of tool you reach for when you need to answer *"is the SDK actually sending
+what we think it's sending?"* without shipping a build to a data team.
 
-Onboarding a real phone (iOS *or* Android) is QR-driven via a local web
-wizard:
+It bundles everything it needs (**mitmproxy** for HTTPS capture and **adb** for
+Android) — no Python, no SDK, no separate install. Download, run, scan a QR.
 
+> ⚠️ **Unsigned builds.** There is no Apple Developer / Windows code-signing
+> certificate behind this project (yet), so the OS will warn you the first time
+> you run it. It's safe — the code is right here — you just have to click past
+> the warning once. See [Installing](#installing).
+
+---
+
+## What it does
+
+- **Live capture & decode.** HTTPS traffic is intercepted by a bundled
+  mitmproxy and normalized per vendor. Firebase/GA4 protobuf is decoded;
+  Adjust `/attribution` responses (campaign / adgroup / tracker) are surfaced;
+  Facebook `custom_events` are split into individual events; empty params are
+  shown as `null` instead of vanishing.
+- **A real-time UI.** A local web console (opened inside the app window) with
+  per-vendor tabs, parameter grouping, an event-velocity sparkline, search,
+  right-click copy, and raw request/response bodies.
+- **Two Android paths.** Proxy (all SDKs, needs a trusted CA) *and* a
+  proxy-free Firebase/GA4 path that reads the SDK's own debug logs over
+  `adb logcat` — works on any device, even release builds.
+- **Zero external install.** `mitmdump` and `adb` ship inside the app. Its own
+  branded CA is generated locally with node-forge (no OpenSSL).
+- **One-click rooted-Android / emulator setup.** Installs the CA into the
+  **system** trust store over adb, sets the proxy, and starts capture — the
+  same trick HTTP Toolkit uses, so apps that ignore user certs (everything on
+  Android 7+) are still decryptable.
+- **CLI too.** The same engine runs headless for CI (`analytics-test run …`),
+  with YAML expectations and JSON/HTML reports.
+
+### Supported vendors
+
+Firebase Analytics · Google Analytics 4 · Adjust · AppsFlyer · Meta / Facebook ·
+TikTok · Insider · Amplitude — everything else shows in an **Other** tab with
+the decoded raw body.
+
+---
+
+## Installing
+
+Grab the latest build from the [**Releases**](https://github.com/sametndsenol/Debugger/releases)
+page (or build it yourself — see [From source](#from-source)).
+
+- **`Analytics Test-<version>-x64.exe`** — Windows installer (recommended; opens
+  instantly, one-time install).
+- **`Analytics Test-<version>-portable.exe`** — single-file, no install (each
+  launch extracts to a temp dir, so first paint is a little slower).
+
+### Getting past the "unsigned app" warning
+
+The app is not code-signed, so:
+
+**Windows (SmartScreen):** you'll see *"Windows protected your PC."*
+→ Click **More info** → **Run anyway**.
+
+**macOS (Gatekeeper):** *"cannot be opened because the developer cannot be
+verified."*
+→ **Right-click** the app → **Open** → **Open** (only needed once). Or:
+`xattr -dr com.apple.quarantine "/Applications/Analytics Test.app"`.
+
+This warning is purely about the missing signature, not about what the app does.
+The full source is in this repo; you can also build it yourself.
+
+---
+
+## Quick start
+
+1. **Launch the app.** It opens a local console and shows a QR + your LAN IP.
+2. **Pick a platform** under *Device setup*.
+3. **Point the device at the proxy** and **trust the CA** (steps below).
+4. Open **Live debug** and use your app — events stream in.
+
+> 💡 The computer and the phone must be on the **same Wi-Fi**. If you switch
+> networks, hit **IP yenile / Refresh IP** so the phone gets the new address.
+
+### iOS (physical device or simulator)
+
+iOS *does* trust user-installed CAs once you enable full trust, so no jailbreak
+is needed:
+
+1. Device setup → **iOS**. Scan the QR on the iPhone.
+2. **Download** the CA profile and install it
+   (*Settings → General → VPN & Device Management*).
+3. **Enable full trust**: *Settings → General → About → Certificate Trust
+   Settings* → turn the profile **on**.
+4. **Set the Wi-Fi proxy** manually: *Settings → Wi-Fi → (i) → Configure Proxy →
+   Manual* → Server = your LAN IP, Port = `2000`.
+5. Open Live debug — all vendors decrypt.
+
+### Android emulator (one click)
+
+On an emulator you can install a **system** cert, so *everything* is captured:
+
+1. Start the emulator (a *Google APIs* image — `adb root` must work; Play Store
+   images are locked down).
+2. Device setup → **Android** → **⚡ Emülatörü tam hazırla (proxy + system CA)**.
+   This starts the proxy, points the emulator at it, and installs the CA into
+   the system store.
+3. **Fully restart** the app under test, then open Live debug.
+
+### Android — rooted physical device
+
+Same idea, done in steps: connect over USB / wireless-debugging QR, then
+**Install CA into system store (root)**, set the Wi-Fi proxy, restart the app.
+Uses `adb root` or Magisk `su`; the system store is modified via a non-destructive
+tmpfs overlay (gone on reboot).
+
+### Android — no root, no proxy (Firebase/GA4 only)
+
+For release apps you can't MITM, read Firebase's own debug logs instead:
+Device setup → **Android** → connect the device → enter the app's package name →
+**Start Firebase capture**. Events arrive via `adb logcat` — no cert, no proxy.
+(Firebase/GA4 only; other SDKs don't log verbosely enough for this.)
+
+---
+
+## Why some SDKs "don't show up"
+
+Apps targeting **Android 7+ (API 24+) ignore user-installed CAs** — they only
+trust the *system* store. So if you install the cert the normal way (Settings →
+install certificate) the proxy can't decrypt Adjust/AppsFlyer/Facebook and you
+see nothing. The fix is a **system** cert, which needs root (emulator or rooted
+phone). That's exactly what the one-click / "install into system store" buttons
+do. On **Android 14+** the store moved into an APEX mount and a plain overlay
+may not reach running apps — a Magisk cert module is the reliable route there.
+
+iOS is different: it honors user CAs once you toggle *full trust*, so the manual
+iOS flow captures everything without jailbreak.
+
+---
+
+## From source
+
+```bash
+git clone https://github.com/sametndsenol/Debugger.git
+cd Debugger
+npm install
+
+npm run build:all      # compile TS + Electron
+npm test               # unit tests (vitest)
+npm run typecheck
+
+# run the desktop app in dev
+npm run electron:dev
+
+# build Windows installer + portable (downloads mitmdump + adb into resources-bin)
+npm run dist
 ```
-analytics-test setup android    # or: setup ios
-```
 
-prints a QR pointing at `http://<LAN_IP>:9080/setup/<platform>`. Scan with
-the phone, follow the guided steps, then run tests.
+Node 20+ required. The build downloads a standalone `mitmdump` and Android
+platform-tools (`adb`) and stages them in `resources-bin/` so the packaged app
+needs nothing else. macOS builds: `npm run dist:mac`.
 
-```
-analytics-test run \
-  --platform android \
+### CLI
+
+The same engine runs headless:
+
+```bash
+node ./dist/cli/index.js init                      # scaffold config + samples
+node ./dist/cli/index.js setup android             # QR wizard in the terminal
+node ./dist/cli/index.js run --platform android \
   --app ./apps/app-debug.apk \
   --flow ./flows/purchase.yaml \
-  --expect ./expectations/purchase.yaml
+  --expect ./expectations/purchase.yaml            # drive via Maestro + validate
 ```
 
-```
-PASS Maestro flow completed
-PASS firebase.purchase [firebase-purchase]
-PASS adjust.event:abc123 [adjust-purchase]
-FAIL adjust.session [adjust-session]
-  <event> received: adjust.session not received within 30s
-```
-
-`reports/<runId>/report.html` opens offline; `report.json` is CI-friendly.
-
----
-
-## Prerequisites
-
-This CLI orchestrates real tools — it does not simulate them. You need:
-
-| Tool | Why | Install |
-| --- | --- | --- |
-| Node 20+ | runs this CLI | https://nodejs.org |
-| `adb` (Android Platform Tools) | install/clear app, set emulator proxy | https://developer.android.com/tools/releases/platform-tools |
-| Android Emulator (API 26+) | runs the app under test | Android Studio → Device Manager, OR `sdkmanager "system-images;..."` |
-| Maestro | drives the app per `flows/*.yaml` | https://maestro.mobile.dev/getting-started/installing-maestro |
-| mitmproxy (`mitmdump`) | HTTPS capture | `pip install mitmproxy` |
-
-Run `analytics-test doctor --platform android` after install to verify.
-
-### Windows quickstart
-
-```powershell
-# Platform tools
-choco install adb
-
-# Maestro (requires JDK 11+)
-iwr -useb https://get.maestro.mobile.dev | iex
-
-# mitmproxy
-pip install mitmproxy
-
-# Generate the mitmproxy CA cert
-mitmdump  # exit with Ctrl+C; cert lands at %USERPROFILE%\.mitmproxy\
-```
-
----
-
-## Install + first project
-
-```bash
-npm install
-npm run build
-node ./dist/cli/index.js init
-```
-
-That writes:
-
-```
-analytics-test.config.yaml
-flows/example-login.yaml
-expectations/example-login.yaml
-android-snippets/network_security_config.xml
-android-snippets/AndroidManifest.debug.snippet.xml
-android-snippets/DebugAnalyticsAdapter.kt
-apps/
-reports/
-```
-
-To install the CLI globally so `analytics-test` is on your PATH:
-
-```bash
-npm link
-```
-
----
-
-## Making your app testable
-
-For mitmproxy to decrypt HTTPS analytics traffic, your **debug** build must
-trust user-installed CAs. The init step drops a ready-to-use snippet at
-`android-snippets/network_security_config.xml`. Copy it into your app:
-
-```
-app/src/debug/res/xml/network_security_config.xml
-app/src/debug/AndroidManifest.xml   ← reference the file above
-```
-
-Then install the mitmproxy CA on the emulator:
-
-```bash
-# Start mitmdump once to generate the cert
-mitmdump --listen-port 8080
-
-# Push and install
-adb push %USERPROFILE%\.mitmproxy\mitmproxy-ca-cert.cer /sdcard/
-# On the emulator: Settings → Security → Encryption & credentials →
-# Install a certificate → CA certificate → /sdcard/mitmproxy-ca-cert.cer
-```
-
-If the SDK uses certificate pinning, disable pinning in debug builds (see
-`android-snippets/DebugAnalyticsAdapter.kt` for an in-app log fallback that
-works even when MITM is blocked).
-
----
-
-## Configuration
-
-`analytics-test.config.yaml` ([schema](src/config/schema.ts)):
-
-```yaml
-proxy:
-  host: "127.0.0.1"
-  port: 8080
-  captureGracePeriodSeconds: 5
-
-android:
-  packageName: "com.company.app"
-  clearAppDataBeforeRun: true
-  installBeforeRun: true
-  setProxyAutomatically: true
-  emulatorHostAlias: "10.0.2.2"
-  # serial: "emulator-5554"     # required if more than one device is online
-
-runner:
-  type: "maestro"
-  maestroBinary: "maestro"
-  extraArgs: []
-
-capture:
-  vendors: [firebase, ga4, adjust]
-  includeUnknownRequests: false
-  extraHosts: []
-  logcatTag: "ANALYTICS_TEST"
-
-reports:
-  outputDir: "./reports"
-  html: true
-  json: true
-  raw: true
-```
-
-Unknown keys are rejected loudly — typos won't silently slip through.
-
----
-
-## Writing expectations
-
-```yaml
-flow: purchase
-timeoutSeconds: 45
-
-expect:
-  - id: firebase-purchase
-    vendor: firebase
-    event: purchase
-    withinSeconds: 20
-    params:
-      currency:   { required: true, equals: TRY }
-      value:      { required: true, type: number, min: 1 }
-      transaction_id: { required: true, matches: "^ORD-[0-9]+$" }
-      payment_type:   { required: true, oneOf: [credit_card, debit_card, wallet] }
-
-  - id: adjust-purchase
-    vendor: adjust
-    event: event:abc123
-    withinSeconds: 20
-    token: { equals: abc123 }
-    duplicate: forbid
-    params:
-      revenue:  { required: true, type: number, min: 1 }
-      currency: { required: true, equals: TRY }
-      order_id: { required: true, matches: "^ORD-[0-9]+$" }
-```
-
-Available matchers: `required`, `type`, `equals`, `notEquals`, `oneOf`,
-`matches`, `min`, `max`, `contains`, `allowNull`. See
-[expectation-schema.ts](src/validator/expectation-schema.ts) for the source
-of truth.
-
----
-
-## CLI
-
-```text
-analytics-test init [-f]
-
-analytics-test doctor --platform <android|ios> [--config <path>] [--json] [--fix]
-
-analytics-test setup device       # generic wizard, opens picker page
-analytics-test setup android      # Android-focused: QR + cert + auto adb proxy
-analytics-test setup ios          # iOS-focused: cert + manual Wi-Fi proxy guide
-
-analytics-test proxy start        # foreground mitmdump with live captured-count
-analytics-test proxy clear        # clear adb http_proxy + iOS manual reminder
-
-analytics-test run
-  --platform <android|ios>
-  --app    <path-to-apk-or-app>
-  --flow   <path-to-flow.yaml>
-  --expect <path-to-expect.yaml>
-  [--config <path>]
-
-analytics-test normalize --raw <jsonl> --out <json> [--include-unknown]
-
-analytics-test validate --events <json> --expect <yaml>
-  [--out <result.json>] [--run-started-at <iso>]
-```
-
-Exit codes: `0` = all expectations passed, `1` = one or more failed,
-`2` = the run itself errored (missing tool, bad config, etc.).
-
-## Guided device setup
-
-For both platforms the recommended onboarding is the wizard, not manual
-edits:
-
-```bash
-analytics-test setup android   # or: setup ios
-```
-
-This:
-
-1. Starts mitmproxy (generating the CA cert the first time).
-2. Starts a local web server (`http://0.0.0.0:9080`) and prints a QR.
-3. Prints the LAN IP + proxy host:port in copy-friendly form.
-4. For Android emulators, runs `adb shell settings put global http_proxy …`
-   automatically.
-5. Holds the process open so the phone can poll for live status.
-6. On Ctrl+C, stops mitmproxy and clears the emulator proxy.
-
-The setup page exposes:
-
-| Section | What it does |
-| --- | --- |
-| Setup URL + QR | scan with the phone camera |
-| CA cert download | iOS profile / Android `.cer`, served at `/cert/mitmproxy-ca.cer` |
-| Proxy host + port | copy-friendly for iOS Wi-Fi → HTTP Proxy → Manual |
-| Deep-link QR | Android: `analytics-test://debug?proxyHost=…&proxyPort=…` |
-| Live status | proxy running, captured-count, last vendor event, adb devices |
-| Test connection | waits 10s for new traffic, reports a 4-point checklist |
-| Snippets | `network_security_config.xml`, AndroidManifest, Kotlin/Swift |
-
-See [docs/setup-android.md](docs/setup-android.md) and
-[docs/setup-ios.md](docs/setup-ios.md) for full walkthroughs.
-
----
-
-## Reports
-
-Every `run` writes a directory under `reports/`:
-
-```
-reports/<runId>/
-├── report.html              ← open in a browser, no internet required
-├── report.json              ← machine-readable, CI parses this
-├── normalized-events.json   ← every event after vendor normalization
-├── raw-requests.jsonl       ← every captured HTTPS request, base64 body
-├── raw-requests.har.jsonl   ← alias for ingestion tools that look for .har
-├── flow.log                 ← Maestro stdout/stderr
-├── proxy.log                ← mitmdump stdout/stderr
-└── context.json             ← run inputs, paths, config snapshot
-```
-
-The JSON schema is stable (`schemaVersion: 1`); fields will be added, never
-removed without a major version bump.
+Exit codes: `0` all expectations passed · `1` one or more failed · `2` the run
+itself errored. See `src/cli/` for the full command set.
 
 ---
 
 ## How it works
 
 ```
-analytics-test CLI
-├── Orchestrator  (src/orchestrator/run-test.ts)
-├── Device Manager (src/device/android-device-manager.ts)         [adb]
-├── Proxy Capture  (src/proxy/mitmproxy-runner.ts + capture-script.py)
-├── App Runner     (src/runner/maestro-runner.ts)                 [maestro]
-├── Normalizer     (src/normalizers/*)                            [pure]
-├── Validator      (src/validator/*)                              [pure]
-└── Reporter       (src/reporter/*)
+Electron shell (electron/main.cts)
+  └─ Setup wizard + local web server (src/setup/*)
+       ├─ ProxyManager → bundled mitmdump + capture-script.py  → JSONL
+       ├─ Normalizers  (src/normalizers/*)   → per-vendor NormalizedEvent
+       ├─ Live UI       (src/setup/server/pages-live.ts)
+       ├─ adb device control (src/device/*)  → proxy, system cert, logcat
+       └─ CA generator  (node-forge, EKU-less, HTTP-Toolkit-compatible)
 ```
 
-1. CLI parses flags, builds a `RunContext` (run id, output paths).
-2. `doctor`-style pre-flight checks `adb`, `maestro`, `mitmdump` exist.
-3. `MitmproxyRunner` starts `mitmdump` with the capture addon and waits for
-   the TCP listener to bind.
-4. `AndroidDeviceManager` sets the emulator's HTTP proxy to
-   `<emulatorHostAlias>:<port>`, installs the APK, clears app data.
-5. A `logcat` tail starts for the debug-adapter fallback.
-6. `MaestroRunner` runs the flow YAML and waits for the exit code.
-7. After a grace period, mitmproxy is stopped and the JSONL is read back.
-8. Each captured request is dispatched to the matching vendor normalizer.
-9. The expectation YAML is parsed, matched against the normalized stream,
-   and a `ValidationResult` is produced.
-10. JSON + HTML reports are written; terminal prints a pass/fail summary.
-11. `finally`: emulator proxy is cleared, mitmproxy is killed.
+Captured requests are appended to a JSONL file by the mitmproxy addon, tailed by
+`ProxyManager`, dispatched to the matching vendor normalizer, and pushed into an
+in-memory ring buffer the Live UI polls.
 
 ---
 
-## Subagents
+## Disclaimer
 
-`.claude/agents/` contains specialized subagent definitions you can invoke
-from Claude Code when extending this project:
-
-| Subagent | Use for |
-| --- | --- |
-| `normalizer-engineer` | new vendor parser, fixture coverage |
-| `validator-engineer`  | matcher rules, expectation schema changes |
-| `device-integrator`   | adb commands, emulator proxy edge cases |
-| `proxy-engineer`      | mitmproxy lifecycle, capture-script.py |
-| `reporter-builder`    | terminal / JSON / HTML report changes |
-| `doctor-runner`       | environment checks |
-
-## Recommended workflows
-
-### Android, emulator (fully automated)
-
-```powershell
-analytics-test init
-emulator -avd <your-avd>
-analytics-test setup android    # auto-sets emulator proxy via adb
-# In a second terminal:
-analytics-test run --platform android `
-  --app .\apps\app-debug.apk `
-  --flow .\flows\login.yaml `
-  --expect .\expectations\login.yaml
-```
-
-### Android, physical device
-
-```powershell
-analytics-test init
-analytics-test setup android
-# Scan the QR on the phone, install the cert, install the debug APK manually
-analytics-test run --platform android `
-  --flow .\flows\login.yaml `
-  --expect .\expectations\login.yaml
-```
-
-### iOS
-
-```powershell
-analytics-test init
-analytics-test setup ios
-# Scan QR, install profile, full-trust the cert, set Wi-Fi proxy manually
-analytics-test run --platform ios `
-  --flow .\flows\login.yaml `
-  --expect .\expectations\login.yaml
-```
-
----
-
-## Development
-
-```bash
-npm install
-npm run dev -- --help      # run TS directly via tsx
-npm test                    # vitest unit tests
-npm run typecheck
-npm run build               # emits dist/
-```
-
----
-
-## Limitations (intentional, not stubbed)
-
-- iOS is out of scope for this MVP — the architecture is adapter-shaped so
-  an `IosDeviceManager` can be added without touching the validator,
-  reporter, or normalizer.
-- Production Firebase payloads using protobuf are not decoded — analytics
-  data hits the `unknown` event for visibility, and the
-  `DebugAnalyticsAdapter` logcat fallback is the reliable path.
-- Firebase / GA4 cert pinning bypass is the app developer's responsibility;
-  `analytics-test` will not patch APKs.
-
----
+This is a **debugging tool for traffic you own or are authorized to test**. It
+performs a man-in-the-middle on HTTPS, which only works on devices you control
+and have explicitly configured (installed the CA, set the proxy). Don't use it
+against traffic or devices that aren't yours. Vendor names (Firebase, Adjust,
+etc.) are used only to describe what the tool recognizes; this project is
+independent and not affiliated with or endorsed by any of them.
 
 ## License
 
-MIT.
+[Apache License 2.0](LICENSE). Third-party components (mitmproxy, adb, Electron,
+and npm dependencies) keep their own licenses — see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+---
+
+<a name="türkçe"></a>
+## Türkçe
+
+**Mobil analitik SDK trafiğini canlı inceleyen, ücretsiz ve açık kaynak bir
+masaüstü aracı.** Telefonu (veya emülatörü) proxy'ye yönlendirirsin, tüm
+analitik event'leri çözülmüş ve gruplanmış halde anında görürsün: Firebase, GA4,
+Adjust, AppsFlyer, Meta/Facebook, TikTok, Insider, Amplitude — gerisi için de
+ham görünüm. İçinde **mitmproxy** (HTTPS yakalama) ve **adb** (Android) gömülü —
+ekstra kurulum yok. İndir, çalıştır, QR okut.
+
+> ⚠️ **İmzasız sürüm.** Apple Developer / Windows imzalama sertifikamız yok, o
+> yüzden ilk açışta işletim sistemi uyarı verir. Zararlı değil — kod burada —
+> sadece bir kez uyarıyı geç.
+
+### Kurulum
+[Releases](https://github.com/sametndsenol/Debugger/releases) sayfasından indir:
+- **`...-x64.exe`** — kurulabilir (önerilir, anında açılır)
+- **`...-portable.exe`** — tek dosya (her açılışta %TEMP%'e açıldığı için ilk açılış biraz yavaş)
+
+**Windows uyarısını geçme:** *"Windows protected your PC"* → **More info** →
+**Run anyway**.
+**macOS:** uygulamaya **sağ tık → Aç → Aç** (bir kez yeterli).
+
+### Hızlı başlangıç
+1. Uygulamayı aç — QR ve LAN IP'n görünür. Bilgisayar ile telefon **aynı Wi-Fi'de** olmalı.
+2. *Device setup*'tan platform seç.
+3. Cihazı proxy'ye yönlendir + CA sertifikasına **güven ver**.
+4. **Live debug**'ı aç, uygulamanı kullan — event'ler akmaya başlar.
+
+Wi-Fi değişirse **IP yenile** butonuna bas (telefon eski IP'ye bakıyorsa event kesilir).
+
+### iOS
+iOS, *tam güven* verildiğinde kullanıcı sertifikasına güvenir (jailbreak
+gerekmez): profili kur (*Ayarlar → Genel → VPN & Cihaz Yönetimi*) → *Ayarlar →
+Genel → Hakkında → Sertifika Güven Ayarları*'ndan aç → Wi-Fi proxy'sini elle
+`LAN_IP:2000` yap. Hepsi çözülür.
+
+### Android emülatör (tek tık)
+*Google APIs* imajlı bir emülatörde (`adb root` çalışmalı): Device setup →
+**Android** → **⚡ Emülatörü tam hazırla**. Proxy + emülatör proxy'si + sistem
+CA'yı kurar. Sonra test uygulamasını **tamamen kapatıp aç**.
+
+### Android — neden bazı SDK'lar gelmiyor?
+Android 7+ hedefleyen uygulamalar **kullanıcı** sertifikasına güvenmez, sadece
+**sistem** sertifikasına güvenir. Ayarlar'dan elle kurduğun sertifikayı yok
+sayarlar → Adjust/AppsFlyer/Facebook çözülemez. Çözüm sistem sertifikası, o da
+root ister (emülatör veya rootlu telefon). Tek-tık / "sisteme kur" butonları tam
+bunu yapıyor. **Android 14+**'te sistem store APEX'e taşındı; orada Magisk cert
+modülü gerekebilir.
+
+### Kaynaktan derleme
+```bash
+npm install
+npm run electron:dev     # geliştirme
+npm run dist             # Windows installer + portable
+```
+
+### Lisans
+[Apache-2.0](LICENSE). Gömülü bileşenler kendi lisanslarını korur — bkz.
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

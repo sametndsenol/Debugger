@@ -655,22 +655,9 @@ window.clearBuffer = function() {
 window.exportSample = function() {
   const vendors = activeVendors().join(',');
   const url = '/api/live/sample.csv?vendors=' + encodeURIComponent(vendors);
-  // Fetch instead of navigating: a navigation to a 402 would dump a bare
-  // error page with no way back. We download via blob on success and show a
-  // dismissible popup (with a link to /license) when the tier is too low.
+  // Fetch + download via blob (a plain navigation to an error would dump a
+  // bare page with no way back).
   fetch(url).then(function (res) {
-    if (res.status === 402) {
-      window.showPopup({
-        icon: '🔒',
-        title: 'CSV dışa aktarma Pro gerektirir',
-        message: 'CSV/sheet dışa aktarma Pro lisansında açılır. Lisans sayfasından yükseltebilirsin.',
-        actions: [
-          { label: 'Lisansı Aç', primary: true, href: '/license' },
-          { label: 'Kapat' }
-        ]
-      });
-      return null;
-    }
     if (!res.ok) {
       showToast('Dışa aktarma başarısız (' + res.status + ')', 'error');
       return null;

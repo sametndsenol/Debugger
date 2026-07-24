@@ -1,7 +1,6 @@
 import { layout } from "./styles.js";
 
 export type AiPageContext = {
-  tier: "free" | "pro" | "ai";
   settings: { provider: string; hasKey: boolean; model: string; baseUrl?: string; source: string };
 };
 
@@ -12,23 +11,7 @@ function escape(s: string): string {
 }
 
 export function renderAi(ctx: AiPageContext): string {
-  const body = ctx.tier === "ai" ? unlockedBody(ctx) : lockedBody();
-  return layout("AI Validate", body, { activeNav: "ai" });
-}
-
-function lockedBody(): string {
-  return `
-    <div class="card" style="max-width:640px; margin:0 auto; text-align:center; padding:32px;">
-      <div style="font-size:34px; margin-bottom:8px;">✨</div>
-      <h2 style="margin:0 0 10px;">AI Spec Validation — AI lisansı gerekli</h2>
-      <p style="color:var(--text-muted); font-size:14px; line-height:1.6; margin:0 auto 20px; max-width:480px;">
-        Test case dökümanını (Swift / Kotlin / JS / tablo / serbest metin — ne olursa) yapıştır;
-        AI bunu yapısal bir spec'e çevirsin, sen onayla, sonra yakalanan event'leri otomatik
-        doğrulayalım. Hangi event eksik, hangi parametre yanlış tipte veya kuralı bozuyor — sana söylesin.
-      </p>
-      <a class="btn" href="/license">AI lisansını aç →</a>
-    </div>
-  `;
+  return layout("AI Validate", unlockedBody(ctx), { activeNav: "ai" });
 }
 
 function unlockedBody(ctx: AiPageContext): string {
@@ -200,10 +183,6 @@ const SCRIPT = `
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ spec: currentSpec, since: vfSince || undefined })
     }).then(function (res) {
-      if (res.status === 402) {
-        window.showPopup({ icon:'🔒', title:'AI lisansı gerekli', message:'Rapor AI lisansında açılır.', actions:[{label:'Lisansı Aç', primary:true, href:'/license'},{label:'Kapat'}] });
-        return null;
-      }
       if (!res.ok) { showToast('Rapor üretilemedi (' + res.status + ')', 'error'); return null; }
       return res.blob();
     }).then(function (blob) {
@@ -284,10 +263,6 @@ const SCRIPT = `
       .then(function (res) {
         parseBtn.disabled = false;
         document.getElementById('ai-state').textContent = '';
-        if (res.status === 402) {
-          window.showPopup({ icon:'🔒', title:'AI lisansı gerekli', message: res.body.error || 'Bu özellik AI lisansında açılır.', actions:[{label:'Lisansı Aç', primary:true, href:'/license'},{label:'Kapat'}] });
-          return;
-        }
         if (!res.body || !res.body.ok) {
           window.showPopup({ icon:'⚠️', title:'Çevrilemedi', message: (res.body && res.body.error) || 'Bilinmeyen hata' });
           return;

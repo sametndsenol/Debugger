@@ -592,18 +592,11 @@ export const SHARED_STYLES = `
   .hl-number { color: #fbbf24; }
   .hl-boolean { color: #60a5fa; }
   .hl-null { color: #a78bfa; }
-
-  .tier-badge { font-size:10px; font-weight:700; padding:2px 8px; border-radius:10px; letter-spacing:0.05em; text-transform:uppercase; margin-left:4px; }
-  .tier-badge.tier-free { background:rgba(161,161,170,0.15); color:#d4d4d8; border:1px solid rgba(161,161,170,0.3); }
-  .tier-badge.tier-pro  { background:rgba(59,130,246,0.15); color:#60a5fa; border:1px solid rgba(59,130,246,0.35); }
-  .tier-badge.tier-ai   { background:rgba(52,211,153,0.15); color:#6ee7b7; border:1px solid rgba(52,211,153,0.35); }
 `;
 
 export type LayoutOptions = {
   wide?: boolean;
-  activeNav?: "home" | "live" | "setup" | "ai" | "license";
-  /** Optional tier badge rendered next to the title (Free / Pro / AI). */
-  tierBadge?: { label: string; tier: "free" | "pro" | "ai" };
+  activeNav?: "home" | "live" | "setup" | "ai";
 };
 
 export function layout(title: string, body: string, opts: LayoutOptions = {}): string {
@@ -615,12 +608,7 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
   const homeIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>`;
   const liveIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>`;
   const setupIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>`;
-  const licenseIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 1l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1 3-6z"></path></svg>`;
   const aiIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3l1.8 4.6L18 9.4l-4.2 1.8L12 16l-1.8-4.8L6 9.4l4.2-1.8z"></path><path d="M19 14l.9 2.3L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.7z"></path></svg>`;
-
-  const tierBadgeHtml = opts.tierBadge
-    ? `<span class="tier-badge tier-${opts.tierBadge.tier}">${escape(opts.tierBadge.label)}</span>`
-    : "";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -638,14 +626,12 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
         <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
       </svg>
       Analytics Test <span>${escape(title)}</span>
-      ${tierBadgeHtml}
     </h1>
     <nav>
       ${navItem("/", "Home", "home", homeIcon)}
       ${navItem("/live", "Live debug", "live", liveIcon)}
       ${navItem("/setup", "Device setup", "setup", setupIcon)}
       ${navItem("/ai", "AI Validate", "ai", aiIcon)}
-      ${navItem("/license", "License", "license", licenseIcon)}
     </nav>
   </header>
 

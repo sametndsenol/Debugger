@@ -14,8 +14,8 @@ import { homedir } from "node:os";
  * Provider-flexible: the user may have a Google Gemini key, an OpenAI-compatible
  * gateway key (OpenRouter / resellers that serve Gemini models behind an
  * sk-... key + base URL), or an Anthropic key. They pick the provider in the
- * UI. Key lives at `~/.analytics-test/ai-settings.json`, plain text and local —
- * the same trust model as the license file, and is never sent to the browser.
+ * UI. Key lives at `~/.analytics-test/ai-settings.json`, plain text and local,
+ * and is never sent to the browser.
  */
 
 export type AiProvider = "gemini" | "openai" | "anthropic";

@@ -5,7 +5,6 @@ import { buildRouter, sendHtml, sendJson, sendText, readRequestBody } from "./ro
 import { renderPicker, renderAndroidPage, renderIosPage, type SetupContext } from "./pages.js";
 import { renderHome } from "./pages-home.js";
 import { renderLive } from "./pages-live.js";
-import { renderLicense } from "./pages-license.js";
 import { renderAi } from "./pages-ai.js";
 import { buildSampleCsv } from "./sample-csv.js";
 import { readAiSettings, writeAiSettings, publicAiSettings } from "../../ai/ai-settings.js";
@@ -13,7 +12,6 @@ import { parseSpecWithProvider } from "../../ai/spec-parser.js";
 import { parseCanonicalSpec } from "../../ai/canonical-spec.js";
 import { evaluateSpec } from "../../ai/spec-validator.js";
 import { buildSpecCsv, buildSpecReportHtml } from "../../ai/spec-report.js";
-import { readLicense, writeLicense, clearLicense, meetsTier } from "../../license/license-manager.js";
 import type { Vendor } from "../../config/schema.js";
 import type { ProxyManager } from "../proxy-manager.js";
 import type { FirebaseLogcatManager } from "../firebase-logcat-manager.js";
@@ -118,9 +116,8 @@ export class SetupServer {
       {
         path: "/ai",
         handler: async (_req, res) => {
-          const lic = await readLicense();
           const settings = await readAiSettings();
-          sendHtml(res, renderAi({ tier: lic.tier, settings: publicAiSettings(settings) }));
+          sendHtml(res, renderAi({ settings: publicAiSettings(settings) }));
         }
       },
       {
@@ -155,11 +152,6 @@ export class SetupServer {
         method: "POST",
         path: "/api/ai/parse",
         handler: async (req, res) => {
-          const lic = await readLicense();
-          if (!meetsTier(lic.tier, "ai")) {
-            sendJson(res, 402, { ok: false, error: "AI spec doğrulama AI lisansı gerektirir." });
-            return;
-          }
           const settings = await readAiSettings();
           if (!settings.apiKey) {
             sendJson(res, 200, { ok: false, error: "Önce Anthropic API anahtarını kaydet." });
@@ -196,11 +188,6 @@ export class SetupServer {
         method: "POST",
         path: "/api/ai/evaluate",
         handler: async (req, res) => {
-          const lic = await readLicense();
-          if (!meetsTier(lic.tier, "ai")) {
-            sendJson(res, 402, { ok: false, error: "AI spec doğrulama AI lisansı gerektirir." });
-            return;
-          }
           const body = await readRequestBody(req, 1024 * 1024);
           let payload: { spec?: unknown; since?: string };
           try {
@@ -225,12 +212,6 @@ export class SetupServer {
         method: "POST",
         path: "/api/ai/report",
         handler: async (req, res) => {
-          const lic = await readLicense();
-          if (!meetsTier(lic.tier, "ai")) {
-            res.writeHead(402, { "content-type": "text/plain; charset=utf-8" });
-            res.end("AI spec doğrulama AI lisansı gerektirir.");
-            return;
-          }
           const url = new URL(req.url ?? "/", "http://localhost");
           const format = url.searchParams.get("format") === "csv" ? "csv" : "html";
           const body = await readRequestBody(req, 1024 * 1024);
@@ -265,42 +246,6 @@ export class SetupServer {
             });
             res.end(html);
           }
-        }
-      },
-      {
-        path: "/license",
-        handler: async (req, res) => {
-          const url = new URL(req.url ?? "/license", "http://localhost");
-          const lic = await readLicense();
-          sendHtml(res, renderLicense(lic, url.searchParams));
-        }
-      },
-      {
-        method: "POST",
-        path: "/api/license",
-        handler: async (req, res) => {
-          const body = await readRequestBody(req);
-          const form = new URLSearchParams(body);
-          // Tier is NEVER chosen by the user — it comes from the signed key.
-          // We only persist the key + email; readLicense derives the tier.
-          try {
-            await writeLicense({
-              tier: "free",
-              email: form.get("email") ?? undefined,
-              key: (form.get("key") ?? "").trim() || undefined
-            });
-            this.redirect(res, "/license?ok=1");
-          } catch (err) {
-            this.redirect(res, "/license?err=" + encodeURIComponent((err as Error).message));
-          }
-        }
-      },
-      {
-        method: "POST",
-        path: "/api/license/clear",
-        handler: async (_req, res) => {
-          await clearLicense();
-          this.redirect(res, "/license?ok=1");
         }
       },
       {
@@ -364,12 +309,6 @@ export class SetupServer {
       {
         path: "/api/live/sample.csv",
         handler: async (req, res) => {
-          const lic = await readLicense();
-          if (!meetsTier(lic.tier, "pro")) {
-            res.writeHead(402, { "content-type": "text/plain; charset=utf-8" });
-            res.end("CSV export requires the Pro tier. Visit /license to unlock.");
-            return;
-          }
           const url = new URL(req.url ?? "/", "http://localhost");
           const vendorsParam = url.searchParams.get("vendors");
           const vendors = vendorsParam
@@ -386,13 +325,6 @@ export class SetupServer {
               .replace(/[:.]/g, "-")}.csv"`
           });
           res.end(csv);
-        }
-      },
-      {
-        path: "/api/license",
-        handler: async (_req, res) => {
-          const lic = await readLicense();
-          sendJson(res, 200, lic);
         }
       },
       { path: "/cert/mitmproxy-ca.cer", handler: async (_req, res) => this.serveCert(res) },
@@ -663,11 +595,6 @@ export class SetupServer {
       missing: checks.filter((c) => c.status !== "pass").map((c) => c.label),
       checks
     };
-  }
-
-  private redirect(res: ServerResponse, location: string) {
-    res.writeHead(302, { location });
-    res.end();
   }
 }
 
