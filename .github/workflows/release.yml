@@ -42,6 +42,9 @@ jobs:
       - run: npm run build:all
 
       - name: Package
+        # bash, not pwsh: under pwsh the fetch scripts' `powershell Expand-Archive`
+        # inherits PS7's PSModulePath and fails on Windows PowerShell 5.1.
+        shell: bash
         run: npx electron-builder ${{ matrix.args }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
