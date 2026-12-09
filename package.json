@@ -1,7 +1,7 @@
 {
   "name": "analytics-test",
   "productName": "Analytics Test",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Open-source desktop tool to capture and inspect mobile analytics SDK traffic (Firebase, GA4, Adjust, AppsFlyer, Facebook, TikTok, Insider, Amplitude) from iOS and Android devices.",
   "type": "module",
   "license": "Apache-2.0",
