@@ -37,6 +37,13 @@ jobs:
           node-version: 20
           cache: npm
 
+      # Windows bundles mitmproxy as embedded Python + wheels; staging runs
+      # `python -m pip install --target ...` on the host (fetch-mitmproxy.cjs).
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.13"
+
       - run: npm ci
 
       - run: npm run build:all

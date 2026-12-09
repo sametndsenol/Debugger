@@ -44,17 +44,49 @@ function verify(label, binPath, minBytes, fetchScript) {
   console.log(`[verify-bundle] OK: ${label} paketlendi (${size} bayt) -> ${binPath}`);
 }
 
+function findMatching(dir, test) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name);
+    if (test(entry.name)) out.push(p);
+    if (entry.isDirectory()) out.push(...findMatching(p, test));
+  }
+  return out;
+}
+
 module.exports = async function (context) {
   const platform = context.electronPlatformName;
   const res = resourcesDir(context);
 
-  // mitmdump: a real standalone binary is tens of MB; tiny = broken.
-  const mitmExe = platform === "win32" ? "mitmdump.exe" : "mitmdump";
-  const mitmPath =
-    platform === "darwin"
-      ? join(res, "mitmproxy", "mitmproxy.app", "Contents", "MacOS", "mitmdump")
-      : join(res, "mitmproxy", mitmExe);
-  verify("mitmdump", mitmPath, 1_000_000, "fetch-mitmproxy.cjs");
+  if (platform === "win32") {
+    // Windows ships embedded Python + mitmproxy wheels (see fetch-mitmproxy.cjs),
+    // NOT the standalone mitmdump.exe — and must carry no WinDivert driver.
+    const m = join(res, "mitmproxy");
+    verify("mitmdump-python", join(m, "python", "mitmdump-python.exe"), 50_000, "fetch-mitmproxy.cjs");
+    verify("mitmdump-launcher", join(m, "mitmdump-launcher.py"), 50, "fetch-mitmproxy.cjs");
+    verify(
+      "mitmproxy paketi",
+      join(m, "python", "Lib", "site-packages", "mitmproxy", "tools", "main.py"),
+      1_000,
+      "fetch-mitmproxy.cjs"
+    );
+    // Only one executable may ship: the signed, renamed python.exe.
+    const forbidden = findMatching(
+      m,
+      (n) => /\.sys$|^windivert.*\.(dll|lib)$/i.test(n) || (/\.exe$/i.test(n) && n !== "mitmdump-python.exe")
+    );
+    if (forbidden.length) {
+      throw new Error(`[verify-bundle] antivirüs riskli dosyalar pakette: ${forbidden.join(", ")}`);
+    }
+    console.log("[verify-bundle] OK: WinDivert sürücüsü yok, tek exe mitmdump-python.exe");
+  } else {
+    // mitmdump: a real standalone binary is tens of MB; tiny = broken.
+    const mitmPath =
+      platform === "darwin"
+        ? join(res, "mitmproxy", "mitmproxy.app", "Contents", "MacOS", "mitmdump")
+        : join(res, "mitmproxy", "mitmdump");
+    verify("mitmdump", mitmPath, 1_000_000, "fetch-mitmproxy.cjs");
+  }
 
   // adb: the real binary is ~1-5 MB; 500 KB threshold catches placeholders.
   const adbExe = platform === "win32" ? "adb.exe" : "adb";

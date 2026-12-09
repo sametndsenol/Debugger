@@ -103,7 +103,7 @@ export class ProxyManager {
     await mkdir(dirname(this.opts.logFile), { recursive: true });
     await writeFile(this.opts.capturedFile, "", "utf8");
 
-    this.runner = new MitmproxyRunner({
+    const runner = new MitmproxyRunner({
       host: this.opts.host,
       port: this.opts.port,
       outputFile: this.opts.capturedFile,
@@ -114,7 +114,17 @@ export class ProxyManager {
       binary: this.opts.mitmdumpBinary,
       captureAll: this.opts.captureAll
     });
-    await this.runner.start();
+    // Only publish the runner once it is actually listening. Assigning it
+    // before start() meant a failed start (e.g. mitmdump missing) left
+    // status() reporting running:true, and every retry hit the early
+    // `if (this.runner) return` and claimed success while nothing ran.
+    try {
+      await runner.start();
+    } catch (err) {
+      await runner.stop().catch(() => undefined);
+      throw err;
+    }
+    this.runner = runner;
     this.startedAt = Date.now();
     this.capturedCount = 0;
     this.lastEvent = undefined;

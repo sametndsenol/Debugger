@@ -49,36 +49,88 @@ function commonBinDirs(): string[] {
   ];
 }
 
+/** How to launch mitmdump: an executable plus any args that must precede
+ *  mitmdump's own (the bundled Windows build runs a launcher script). */
+export type MitmdumpCommand = { file: string; prefixArgs: string[] };
+
+// Windows bundle layout — keep in sync with scripts/fetch-mitmproxy.cjs and
+// scripts/verify-bundle.cjs. Embedded python.org Python (renamed so the process
+// is recognisable and killProcessOnPort's "mitmdump" image filter matches) +
+// mitmproxy wheels, instead of the AV-quarantined standalone mitmdump.exe.
+const WIN_EMBED_PY = join("python", "mitmdump-python.exe");
+const WIN_EMBED_LAUNCHER = "mitmdump-launcher.py";
+
+/** Roots that may hold the bundled mitmproxy: packaged resources first, then
+ *  the dev-staged resources-bin/mitmproxy at the repo root. */
+function bundledMitmproxyRoots(): string[] {
+  const roots: string[] = [];
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) roots.push(join(resourcesPath, "mitmproxy"));
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    roots.push(resolve(here, "..", "..", "resources-bin", "mitmproxy"));
+  } catch {
+    /* import.meta unavailable */
+  }
+  return roots;
+}
+
 /**
- * Resolve the mitmdump executable. Prefers an explicit override, then known
- * absolute install locations (so a Finder-launched app still finds a
- * brew/pipx install), then PATH. Throws a clear, actionable error if none of
- * those work — instead of silently failing and leaving the phone offline.
+ * Resolve how to run mitmdump. Prefers an explicit override, then the bundled
+ * copy, then known absolute install locations (so a Finder-launched app still
+ * finds a brew/pipx install), then PATH. Throws a clear, actionable error if
+ * none of those work — instead of silently failing and leaving the phone offline.
  */
-export async function resolveMitmdumpBinary(explicit?: string): Promise<string> {
+export async function resolveMitmdumpCommand(explicit?: string): Promise<MitmdumpCommand> {
   if (explicit && explicit !== "mitmdump") {
-    if (existsSync(explicit)) return explicit;
+    if (existsSync(explicit)) return { file: explicit, prefixArgs: [] };
   }
   const exe = process.platform === "win32" ? "mitmdump.exe" : "mitmdump";
 
-  // 1. Bundled binary (shipped with the app — zero user install). In a packaged
-  //    Electron app it lives under resourcesPath/mitmproxy; in dev it's the
-  //    staged resources-bin/mitmproxy next to the repo.
+  // 1a. Windows bundle: embedded Python + launcher script.
+  if (process.platform === "win32") {
+    for (const root of bundledMitmproxyRoots()) {
+      const py = join(root, WIN_EMBED_PY);
+      const launcher = join(root, WIN_EMBED_LAUNCHER);
+      if (existsSync(py) && existsSync(launcher)) return { file: py, prefixArgs: [launcher] };
+    }
+  }
+
+  // 1b. Bundled standalone binary (macOS .app / Linux; legacy Windows builds).
   for (const candidate of bundledMitmdumpCandidates(exe)) {
-    if (existsSync(candidate)) return candidate;
+    if (existsSync(candidate)) return { file: candidate, prefixArgs: [] };
   }
 
   // 2. Known install locations (covers brew/pipx even under a minimal GUI PATH).
   for (const dir of commonBinDirs()) {
     const candidate = join(dir, exe);
-    if (existsSync(candidate)) return candidate;
+    if (existsSync(candidate)) return { file: candidate, prefixArgs: [] };
   }
   // 3. Fall back to PATH (covers Windows/conda or apps launched from a shell).
-  if (await commandExists("mitmdump")) return "mitmdump";
+  if (await commandExists("mitmdump")) return { file: "mitmdump", prefixArgs: [] };
+
+  // Packaged app but the bundle is gone/incomplete: the files shipped with the
+  // installer, so something removed them after install — almost always
+  // antivirus quarantine. Say so, with the exact folder to whitelist.
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath && existsSync(join(resourcesPath, "app.asar"))) {
+    const dir = join(resourcesPath, "mitmproxy");
+    throw new Error(
+      `Uygulamayla gelen mitmproxy dosyaları eksik (${dir}). Kurulumdan sonra silinmişler — ` +
+        "büyük ihtimalle antivirüs karantinaya aldı. Windows Güvenliği → Koruma geçmişi'ne bakın, " +
+        "bu klasörü istisnaya ekleyip uygulamayı yeniden kurun (şirket bilgisayarında IT'den isteyin). " +
+        "Alternatif: mitmproxy'yi ayrıca kurun (`pip install mitmproxy`), uygulama onu kullanır."
+    );
+  }
   throw new Error(
     "mitmdump bulunamadı. macOS: `brew install mitmproxy` çalıştırıp uygulamayı yeniden başlatın. " +
       "Windows/Linux: `pip install mitmproxy`. (mitmproxy kurulu değilse proxy başlayamaz ve telefon internete çıkamaz.)"
   );
+}
+
+/** Back-compat: path of the executable that will be launched. */
+export async function resolveMitmdumpBinary(explicit?: string): Promise<string> {
+  return (await resolveMitmdumpCommand(explicit)).file;
 }
 
 export type MitmproxyOptions = {
@@ -129,7 +181,7 @@ export class MitmproxyRunner {
 
     // Resolve mitmdump up front so a missing install fails loudly here (the
     // caller surfaces this message in the UI) rather than hanging/30s-timing-out.
-    const bin = await resolveMitmdumpBinary(this.opts.binary);
+    const cmd = await resolveMitmdumpCommand(this.opts.binary);
 
     // Clear any orphaned mitmdump still holding our port (left behind by a
     // force-quit/crash where graceful shutdown never ran). Without this the
@@ -144,11 +196,13 @@ export class MitmproxyRunner {
     // (and brew's mitmdump shim) resolve even under a minimal GUI PATH.
     const childPath = [...commonBinDirs(), process.env.PATH ?? ""].join(delimiter);
 
-    const proc = execa(bin, args, {
+    const proc = execa(cmd.file, [...cmd.prefixArgs, ...args], {
       reject: false,
       buffer: false,
       stdin: "ignore",
-      env: { ...process.env, PATH: childPath }
+      // PYTHONDONTWRITEBYTECODE: the embedded Windows Python would otherwise
+      // try to write __pycache__ into the install dir on every start.
+      env: { ...process.env, PATH: childPath, PYTHONDONTWRITEBYTECODE: "1" }
     });
 
     const logStream = createWriteStream(this.opts.logFile, { flags: "a" });
