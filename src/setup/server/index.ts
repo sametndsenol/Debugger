@@ -348,12 +348,26 @@ export class SetupServer {
             const body = JSON.parse((await readRequestBody(req)) || "{}") as { enabled?: unknown };
             const enabled = body.enabled === true;
             await this.opts.proxy.setAnalyticsOnly(enabled);
-            if (this.opts.proxyModeFile) {
-              await writeFile(this.opts.proxyModeFile, JSON.stringify({ analyticsOnly: enabled }), "utf8");
-            }
+            await this.saveProxyMode();
             sendJson(res, 200, { ok: true, ...this.opts.proxy.status() });
           } catch (err) {
             sendJson(res, 200, { ok: false, error: (err as Error).message, ...this.opts.proxy.status() });
+          }
+        }
+      },
+      { method: "POST", path: "/api/proxy/watch-host", handler: async (req, res) => {
+          try {
+            const body = JSON.parse((await readRequestBody(req)) || "{}") as { host?: unknown; enabled?: unknown };
+            const host = typeof body.host === "string" ? body.host.trim().toLowerCase() : "";
+            if (!/^[a-z0-9.-]{1,253}$/.test(host)) {
+              sendJson(res, 400, { ok: false, error: "geçersiz adres" });
+              return;
+            }
+            await this.opts.proxy.setWatchedHost(host, body.enabled !== false);
+            await this.saveProxyMode();
+            sendJson(res, 200, { ok: true, connections: this.opts.proxy.connections() });
+          } catch (err) {
+            sendJson(res, 200, { ok: false, error: (err as Error).message });
           }
         }
       },
@@ -544,11 +558,23 @@ export class SetupServer {
     res.end(buf);
   }
 
+  /** Persist the UI's bank-mode + watched-host choices across restarts. */
+  private async saveProxyMode(): Promise<void> {
+    if (!this.opts.proxyModeFile) return;
+    const status = this.opts.proxy.status();
+    await writeFile(
+      this.opts.proxyModeFile,
+      JSON.stringify({ analyticsOnly: status.analyticsOnly, extraHosts: this.opts.proxy.extraHosts() }, null, 2),
+      "utf8"
+    );
+  }
+
   private async statusPayload() {
     const cert = await inspectCaCert();
     const devices = await this.device.listDevices().catch(() => []);
     return {
       proxy: this.opts.proxy.status(),
+      connections: this.opts.proxy.connections(),
       firebaseLogcat: this.opts.firebaseLogcat?.status() ?? { running: false, eventCount: 0 },
       cert: { present: cert.present, fingerprint: cert.sha1, sizeBytes: cert.sizeBytes },
       devices,

@@ -2,9 +2,9 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { createReadStream } from "node:fs";
 import { stat, writeFile, mkdir, open } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { nanoid } from "nanoid";
-import { MitmproxyRunner } from "../proxy/mitmproxy-runner.js";
+import { MitmproxyRunner, analyticsAllowHostsRegex } from "../proxy/mitmproxy-runner.js";
 import type { Vendor } from "../config/schema.js";
 import { detectVendor } from "../normalizers/endpoints.js";
 import { normalizeRequest } from "../normalizers/normalize.js";
@@ -39,6 +39,19 @@ function buildUnknownEvent(rec: CapturedRequest): NormalizedEvent {
     source: "proxy"
   };
 }
+
+/** One host the device opened a connection to through the proxy. */
+export type ProxyConnection = {
+  host: string;
+  count: number;
+  lastSeen: string;
+  /** true = decrypted/captured, false = tunnelled untouched (bank mode). */
+  intercepted: boolean;
+  /** The device rejected our certificate for this host (pinning). */
+  tlsFailed: boolean;
+  /** Host was added by the user ("Yakala"). */
+  watched: boolean;
+};
 
 export type ProxyStatus = {
   running: boolean;
@@ -92,6 +105,8 @@ export class ProxyManager {
   // events get dropped when the buffer fills. Configurable, defaults 2000.
   private readonly liveBuffer: NormalizedEvent[] = [];
   private readonly liveBufferMax = 2000;
+  private connTailStop: (() => Promise<void>) | null = null;
+  private readonly conns = new Map<string, { count: number; lastSeen: string; tlsFailed: boolean }>();
 
   constructor(opts: ProxyManagerOptions) {
     this.opts = opts;
@@ -106,6 +121,8 @@ export class ProxyManager {
     await mkdir(dirname(this.opts.capturedFile), { recursive: true });
     await mkdir(dirname(this.opts.logFile), { recursive: true });
     await writeFile(this.opts.capturedFile, "", "utf8");
+    const connectionsFile = this.connectionsFile();
+    await writeFile(connectionsFile, "", "utf8");
 
     const runner = new MitmproxyRunner({
       host: this.opts.host,
@@ -117,7 +134,8 @@ export class ProxyManager {
       scriptPath: this.opts.scriptPath,
       binary: this.opts.mitmdumpBinary,
       captureAll: this.opts.captureAll,
-      analyticsOnly: this.opts.analyticsOnly
+      analyticsOnly: this.opts.analyticsOnly,
+      connectionsFile
     });
     // Only publish the runner once it is actually listening. Assigning it
     // before start() meant a failed start (e.g. mitmdump missing) left
@@ -133,7 +151,64 @@ export class ProxyManager {
     this.startedAt = Date.now();
     this.capturedCount = 0;
     this.lastEvent = undefined;
-    this.tailStop = await tailJsonl(this.opts.capturedFile, (rec) => this.onRecord(rec));
+    this.tailStop = await tailJsonl<CapturedRequest>(this.opts.capturedFile, (rec) => this.onRecord(rec));
+    this.connTailStop = await tailJsonl<{ type?: string; host?: string; at?: string }>(connectionsFile, (rec) =>
+      this.onConnection(rec)
+    );
+  }
+
+  private connectionsFile(): string {
+    return join(dirname(this.opts.capturedFile), "connections.jsonl");
+  }
+
+  private onConnection(rec: { type?: string; host?: string; at?: string }): void {
+    if (!rec.host) return;
+    const prev = this.conns.get(rec.host) ?? { count: 0, lastSeen: "", tlsFailed: false };
+    if (rec.type === "tls_failed") prev.tlsFailed = true;
+    else prev.count += 1;
+    prev.lastSeen = rec.at ?? new Date().toISOString();
+    this.conns.set(rec.host, prev);
+  }
+
+  /** Every host seen since the app started, most recent first. Survives
+   *  proxy restarts (mode toggles) so the list isn't wiped by a click. */
+  connections(): ProxyConnection[] {
+    const watched = new Set(this.opts.extraHosts.map((h) => h.toLowerCase()));
+    const rx = this.opts.analyticsOnly ? new RegExp(analyticsAllowHostsRegex(this.opts.extraHosts), "i") : null;
+    return [...this.conns.entries()]
+      .map(([host, c]) => ({
+        host,
+        count: c.count,
+        lastSeen: c.lastSeen,
+        intercepted: rx ? rx.test(`${host}:443`) : true,
+        tlsFailed: c.tlsFailed,
+        watched: watched.has(host)
+      }))
+      .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))
+      .slice(0, 300);
+  }
+
+  extraHosts(): string[] {
+    return [...this.opts.extraHosts];
+  }
+
+  /** Add/remove a host the user wants decrypted+captured; restarts mitmdump
+   *  so the new allow-list takes effect. */
+  async setWatchedHost(host: string, enabled: boolean): Promise<void> {
+    const h = host.trim().toLowerCase();
+    if (!h) return;
+    const set = new Set(this.opts.extraHosts.map((x) => x.toLowerCase()));
+    if (enabled === set.has(h)) return;
+    if (enabled) set.add(h);
+    else set.delete(h);
+    this.opts.extraHosts = [...set];
+    // A previous pinning failure may have been for the old mode — re-evaluate.
+    const c = this.conns.get(h);
+    if (c) c.tlsFailed = false;
+    if (this.runner) {
+      await this.stop();
+      await this.start();
+    }
   }
 
   async stop(): Promise<void> {
@@ -141,7 +216,10 @@ export class ProxyManager {
     const stop = this.tailStop;
     this.runner = null;
     this.tailStop = null;
+    const connStop = this.connTailStop;
+    this.connTailStop = null;
     if (stop) await stop();
+    if (connStop) await connStop();
     if (runner) await runner.stop();
   }
 
@@ -256,9 +334,9 @@ export class ProxyManager {
  * Polls fs.stat for size growth; on growth, reads from the previous offset.
  * This is a real implementation (no inotify dep needed) that works on Windows.
  */
-async function tailJsonl(
+async function tailJsonl<T>(
   path: string,
-  onRecord: (rec: CapturedRequest) => void
+  onRecord: (rec: T) => void
 ): Promise<() => Promise<void>> {
   let stopped = false;
   let offset = 0;
@@ -279,7 +357,7 @@ async function tailJsonl(
           const trimmed = line.trim();
           if (!trimmed) continue;
           try {
-            onRecord(JSON.parse(trimmed) as CapturedRequest);
+            onRecord(JSON.parse(trimmed) as T);
           } catch {
             /* malformed line — skip */
           }

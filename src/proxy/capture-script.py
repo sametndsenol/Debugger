@@ -31,7 +31,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Optional
 
-from mitmproxy import ctx, http
+from mitmproxy import ctx, http, tls
 
 DEFAULT_HOSTS = [
     "app-measurement.com",
@@ -65,6 +65,7 @@ DEFAULT_HOSTS = [
 
 _lock = threading.Lock()
 _output_path: Optional[str] = None
+_connections_path: Optional[str] = None
 _hosts: list[str] = []
 
 
@@ -82,6 +83,12 @@ def load(loader) -> None:
         help="Comma-separated hostnames to filter on.",
     )
     loader.add_option(
+        name="analytics_connections",
+        typespec=str,
+        default="",
+        help="Path to JSONL file listing every host the device connects to (incl. passthrough).",
+    )
+    loader.add_option(
         name="analytics_capture_all",
         typespec=bool,
         default=False,
@@ -90,7 +97,8 @@ def load(loader) -> None:
 
 
 def configure(updated) -> None:
-    global _output_path, _hosts
+    global _output_path, _hosts, _connections_path
+    _connections_path = ctx.options.analytics_connections or None
     raw_output = ctx.options.analytics_output
     if not raw_output:
         ctx.log.error("analytics-test capture: analytics_output not set")
@@ -175,6 +183,31 @@ def error(flow: http.HTTPFlow) -> None:
     if not _matches(flow.request.pretty_url):
         return
     _write(_base_record(flow))
+
+
+def _write_connection(kind: str, host: Optional[str]) -> None:
+    if not _connections_path or not host:
+        return
+    line = json.dumps(
+        {"type": kind, "host": host.lower(), "at": datetime.now(timezone.utc).isoformat()}
+    ) + "\n"
+    with _lock:
+        with open(_connections_path, "a", encoding="utf-8") as f:
+            f.write(line)
+
+
+def http_connect(flow: http.HTTPFlow) -> None:
+    # Fires for EVERY CONNECT, including hosts bank mode tunnels untouched, so
+    # the UI can list where the app talks to (e.g. an on-prem Dataroid host).
+    _write_connection("connect", flow.request.host)
+
+
+def tls_failed_client(data: tls.TlsData) -> None:
+    # The device rejected our certificate for this host: the SDK/app pins it.
+    host = data.context.client.sni
+    if not host and data.context.server.address:
+        host = data.context.server.address[0]
+    _write_connection("tls_failed", host)
 
 
 def _query_to_dict(query) -> dict:

@@ -18,6 +18,64 @@ export type SetupContext = {
 const STATUS_SCRIPT = `
 // Bank mode: only analytics hosts are decrypted; the app's own (pinned) API
 // traffic is tunnelled untouched so it keeps working behind the proxy.
+// Every host the phone opened through the proxy, so SDKs on unexpected or
+// self-hosted domains (e.g. on-prem Dataroid) can be found and captured.
+function renderConnections(list) {
+  const box = document.getElementById('conn-list');
+  if (!box) return;
+  const filterEl = document.getElementById('conn-filter');
+  const q = filterEl ? filterEl.value.trim().toLowerCase() : '';
+  const rows = (list || []).filter(function (c) { return !q || c.host.indexOf(q) !== -1; });
+  setText('conn-count', String((list || []).length));
+  box.replaceChildren();
+  if (rows.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.opacity = '.6';
+    empty.textContent = (list || []).length ? 'Filtreye uyan adres yok' : 'Henüz bağlantı yok — telefonda uygulamayı kullan';
+    box.appendChild(empty);
+    return;
+  }
+  rows.forEach(function (c) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--border-color);';
+    const host = document.createElement('code');
+    host.textContent = c.host;
+    host.style.cssText = 'flex:1; word-break:break-all;' + (c.host.indexOf('dataroid') !== -1 ? ' color:#fbbf24; font-weight:600;' : '');
+    const count = document.createElement('span');
+    count.textContent = '×' + c.count;
+    count.style.opacity = '.6';
+    const pill = document.createElement('span');
+    if (c.tlsFailed) { pill.className = 'pill fail'; pill.textContent = 'sabitleme — çözülemiyor'; }
+    else if (c.intercepted) { pill.className = 'pill ok'; pill.textContent = 'yakalanıyor'; }
+    else { pill.className = 'pill idle'; pill.textContent = 'dokunulmuyor'; }
+    row.append(host, count, pill);
+    if (c.watched || !c.intercepted) {
+      const btn = document.createElement('button');
+      btn.textContent = c.watched ? 'Bırak' : 'Yakala';
+      btn.style.cssText = 'padding:3px 10px; font-size:12px;';
+      btn.onclick = function () { watchHost(c.host, !c.watched, btn); };
+      row.appendChild(btn);
+    }
+    box.appendChild(row);
+  });
+}
+
+async function watchHost(host, enabled, btn) {
+  btn.disabled = true;
+  try {
+    const r = await (await fetch('/api/proxy/watch-host', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ host: host, enabled: enabled })
+    })).json();
+    if (r.ok === false) { if (typeof showToast === 'function') showToast('Olmadı: ' + (r.error || ''), 'error'); return; }
+    if (typeof showToast === 'function') showToast(enabled
+      ? host + ' yakalanıyor — uygulamayı kapatıp yeniden aç, istekler Other sekmesinde'
+      : host + ' artık dokunulmadan geçiyor', 'success');
+    lastConnections = r.connections; renderConnections(lastConnections);
+  } finally { btn.disabled = false; }
+}
+var lastConnections = [];
+
 async function toggleBankMode(el) {
   el.dataset.busy = '1';
   el.disabled = true;
@@ -58,6 +116,8 @@ async function refreshStatus() {
     const phoneHost = (d.setup && d.setup.proxyHost) ? d.setup.proxyHost : d.proxy.host;
     setText('proxy-host', phoneHost + ':' + d.proxy.port);
     setText('captured-count', String(d.proxy.capturedCount));
+    lastConnections = d.connections || [];
+    renderConnections(lastConnections);
     const bankToggle = document.getElementById('bank-mode');
     if (bankToggle && !bankToggle.dataset.busy) bankToggle.checked = !!d.proxy.analyticsOnly;
     // Keep any proxy-host / lan-ip / setup-url fields on the page in sync so a
@@ -897,6 +957,12 @@ function renderStatusBlock(showTestBtn = false): string {
       <div>CA Certificate</div><div><span class="pill idle" id="pill-cert">checking…</span></div>
       <div>ADB Devices</div><div><ul id="devices-list" style="margin:0; padding:0; list-style:none;"></ul></div>
     </div>
+    <details style="margin-top:18px;" open>
+      <summary style="cursor:pointer; font-weight:600;">Uygulamanın bağlandığı adresler (<span id="conn-count">0</span>)</summary>
+      <p style="opacity:.7; font-size:12px; margin:8px 0;">Listede olmayan bir analitik SDK'sını (ör. bankanın kendi sunucusundaki Dataroid) burada bul ve <b>Yakala</b>'ya bas; istekleri Other sekmesine düşer. "dataroid" geçen adresler otomatik yakalanır.</p>
+      <input id="conn-filter" placeholder="Filtrele (ör. dataroid, analytics, event)" oninput="renderConnections(lastConnections)" style="width:100%; margin-bottom:8px;">
+      <div id="conn-list" style="max-height:340px; overflow:auto; font-size:13px;"></div>
+    </details>
     ${showTestBtn ? `
       <p style="margin-top:20px; display:flex; gap:12px;">
         <button id="test-btn" onclick="testConnection()">Test connection</button>

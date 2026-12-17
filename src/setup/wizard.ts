@@ -114,9 +114,14 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
   // Bank mode chosen in the UI survives restarts via proxy-mode.json.
   const proxyModeFile = join(cwd, "proxy-mode.json");
   let analyticsOnly = config.capture.analyticsOnly;
+  const extraHosts = new Set(config.capture.extraHosts);
   try {
-    const saved = JSON.parse(await readFile(proxyModeFile, "utf8")) as { analyticsOnly?: unknown };
+    const saved = JSON.parse(await readFile(proxyModeFile, "utf8")) as { analyticsOnly?: unknown; extraHosts?: unknown };
     if (typeof saved.analyticsOnly === "boolean") analyticsOnly = saved.analyticsOnly;
+    // Hosts the user chose to capture from the connections list ("Yakala").
+    if (Array.isArray(saved.extraHosts)) {
+      for (const h of saved.extraHosts) if (typeof h === "string" && h) extraHosts.add(h);
+    }
   } catch {
     // no saved choice yet
   }
@@ -127,7 +132,7 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     capturedFile: join(runRoot, "raw-requests.jsonl"),
     logFile: join(runRoot, "proxy.log"),
     vendors: config.capture.vendors,
-    extraHosts: config.capture.extraHosts,
+    extraHosts: [...extraHosts],
     scriptPath: opts.proxyScriptPath,
     captureAll: config.capture.captureAll,
     analyticsOnly

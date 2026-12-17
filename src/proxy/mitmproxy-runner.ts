@@ -151,20 +151,29 @@ export type MitmproxyOptions = {
    *  their own API certificate (banks, fintech) keep working while their
    *  Firebase/Adjust/… traffic is still decrypted and captured. */
   analyticsOnly?: boolean;
+  /** JSONL file the addon appends every CONNECT host / TLS failure to. */
+  connectionsFile?: string;
 };
 
+/** Substrings that mark a host as analytics even when it lives on the
+ *  customer's own domain — e.g. Dataroid is often self-hosted by banks
+ *  (dataroid.<bank>.com.tr / <bank>-dataroid…), so no fixed hostname exists. */
+export const ANALYTICS_HOST_KEYWORDS = ["dataroid"];
+
 /** Build one mitmproxy `allow_hosts` regex matching the analytics hosts (and
- *  any subdomain), e.g. `(^|\.)(app-measurement\.com|adjust\.com)(:\d+)?$`.
- *  Patterns may carry a path (google-analytics.com/g/collect) — only the host
- *  part matters at the connection level. */
+ *  any subdomain) plus any host containing an ANALYTICS_HOST_KEYWORDS entry.
+ *  mitmproxy tests it against "host:port". Patterns may carry a path
+ *  (google-analytics.com/g/collect): only the host part matters here. */
 export function analyticsAllowHostsRegex(extraHosts: string[]): string {
+  const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const hosts = new Set<string>();
   for (const p of allHostPatterns(extraHosts)) {
     const host = p.trim().replace(/^[a-z]+:\/\//i, "").split("/")[0]!.toLowerCase();
     if (host) hosts.add(host);
   }
-  const escaped = [...hosts].map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return `(^|\\.)(${escaped.join("|")})(:\\d+)?$`;
+  const suffixes = [...hosts].map(esc).join("|");
+  const keywords = ANALYTICS_HOST_KEYWORDS.map(esc).join("|");
+  return `^(?:(?:.*\\.)?(?:${suffixes})|[^:]*(?:${keywords})[^:]*)(?::\\d+)?$`;
 }
 
 export class MitmproxyRunner {
@@ -197,6 +206,9 @@ export class MitmproxyRunner {
       script,
       "--quiet"
     ];
+    if (this.opts.connectionsFile) {
+      args.push("--set", `analytics_connections=${this.opts.connectionsFile}`);
+    }
     if (this.opts.analyticsOnly) {
       args.push("--allow-hosts", analyticsAllowHostsRegex(this.opts.extraHosts));
     }
