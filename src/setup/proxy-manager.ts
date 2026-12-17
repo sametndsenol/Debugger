@@ -52,6 +52,8 @@ export type ProxyStatus = {
     receivedAt: string;
   };
   uptimeMs: number;
+  /** Bank mode: only analytics hosts are decrypted, the rest tunnelled. */
+  analyticsOnly: boolean;
 };
 
 export type ProxyManagerOptions = {
@@ -70,6 +72,8 @@ export type ProxyManagerOptions = {
   /** Forward to mitmdump: capture every request, not just the configured
    *  analytics hosts. Use for SDK host discovery. */
   captureAll?: boolean;
+  /** Bank mode — see MitmproxyOptions.analyticsOnly. */
+  analyticsOnly?: boolean;
 };
 
 /**
@@ -112,7 +116,8 @@ export class ProxyManager {
       extraHosts: this.opts.extraHosts,
       scriptPath: this.opts.scriptPath,
       binary: this.opts.mitmdumpBinary,
-      captureAll: this.opts.captureAll
+      captureAll: this.opts.captureAll,
+      analyticsOnly: this.opts.analyticsOnly
     });
     // Only publish the runner once it is actually listening. Assigning it
     // before start() meant a failed start (e.g. mitmdump missing) left
@@ -140,6 +145,17 @@ export class ProxyManager {
     if (runner) await runner.stop();
   }
 
+  /** Switch bank mode. Restarts mitmdump if it is running so the new
+   *  allow-hosts rule takes effect immediately. */
+  async setAnalyticsOnly(enabled: boolean): Promise<void> {
+    if ((this.opts.analyticsOnly === true) === enabled) return;
+    this.opts.analyticsOnly = enabled;
+    if (this.runner) {
+      await this.stop();
+      await this.start();
+    }
+  }
+
   status(): ProxyStatus {
     return {
       running: this.runner !== null,
@@ -148,7 +164,8 @@ export class ProxyManager {
       capturedFile: resolve(this.opts.capturedFile),
       capturedCount: this.capturedCount,
       lastEvent: this.lastEvent,
-      uptimeMs: this.runner ? Date.now() - this.startedAt : 0
+      uptimeMs: this.runner ? Date.now() - this.startedAt : 0,
+      analyticsOnly: this.opts.analyticsOnly === true
     };
   }
 
