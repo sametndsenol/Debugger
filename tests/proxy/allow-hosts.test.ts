@@ -12,6 +12,11 @@ describe("analyticsAllowHostsRegex (bank mode)", () => {
     expect(rx.test("api.netmera.com:443")).toBe(true); // extraHosts
   });
 
+  it("intercepts self-hosted Dataroid on the bank's own domain", () => {
+    expect(rx.test("dataroid.examplebank.com.tr:443")).toBe(true);
+    expect(rx.test("examplebank-dataroid-collector.com:443")).toBe(true);
+  });
+
   it("leaves the app's own (pinned) hosts alone", () => {
     expect(rx.test("mobile.examplebank.com.tr:443")).toBe(false);
     expect(rx.test("notadjust.com:443")).toBe(false);
