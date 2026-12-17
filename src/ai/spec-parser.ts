@@ -47,7 +47,7 @@ OUTPUT: a single JSON object, no markdown fence, no commentary, matching exactly
   "events": [
     {
       "event": string,
-      "vendor": "firebase"|"ga4"|"adjust"|"appsflyer"|"facebook"|"tiktok"|"insider"?,
+      "vendor": "firebase"|"ga4"|"adjust"|"appsflyer"|"facebook"|"tiktok"|"insider"|"amplitude"|"dataroid"?,
       "description": string?,
       "params": [
         { "key": string, "type": "string"|"number"|"integer"|"boolean"|"array"|"object"|"url"?,

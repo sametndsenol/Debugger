@@ -72,6 +72,7 @@ async function refresh() {
         else if (vendor === 'tiktok') color = '#00f2ea';
         else if (vendor === 'insider') color = '#facc15';
         else if (vendor === 'amplitude') color = '#2dd4bf';
+        else if (vendor === 'dataroid') color = '#f87171';
         else if (vendor === 'insider') color = '#facc15';
         
         return '<div style="display:flex; align-items:center; gap:12px; font-size:12px; margin-bottom:8px;">' +
@@ -143,6 +144,7 @@ const HOME_STYLES = `
   .evt-vendor.v-facebook { background: rgba(37, 99, 235, 0.12); color: #60a5fa; border: 1px solid rgba(37, 99, 235, 0.25); }
   .evt-vendor.v-tiktok { background: rgba(0, 242, 234, 0.12); color: #00f2ea; border: 1px solid rgba(0, 242, 234, 0.25); }
   .evt-vendor.v-insider { background: rgba(250, 204, 21, 0.12); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.25); }
+  .evt-vendor.v-dataroid { background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25); }
   .evt-vendor.v-amplitude { background: rgba(20, 184, 166, 0.12); color: #2dd4bf; border: 1px solid rgba(20, 184, 166, 0.25); }
   .evt-vendor.v-unknown { background: rgba(107, 114, 128, 0.12); color: #9ca3af; border: 1px solid rgba(107, 114, 128, 0.25); }
 `;
