@@ -40,7 +40,12 @@ export const ConfigSchema = z
          *  the known analytics hosts, so nothing is missed when an SDK uses an
          *  unexpected host. Known vendors still land in their tabs; the rest
          *  show under Other/Debug. Set false to restrict to known hosts. */
-        captureAll: z.boolean().default(true)
+        captureAll: z.boolean().default(true),
+        /** Bank mode: decrypt ONLY known analytics hosts (+extraHosts) and
+         *  tunnel everything else untouched, for apps that pin their own API
+         *  certificate. Toggled from the UI; the UI choice is persisted in
+         *  proxy-mode.json next to the config and overrides this default. */
+        analyticsOnly: z.boolean().default(false)
       })
       .default({}),
     reports: z

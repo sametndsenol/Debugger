@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { buildRouter, sendHtml, sendJson, sendText, readRequestBody } from "./router.js";
 import { renderPicker, renderAndroidPage, renderIosPage, type SetupContext } from "./pages.js";
@@ -45,6 +45,8 @@ export type SetupServerOptions = {
   /** adb binary to use for device endpoints. Defaults to PATH "adb"; the
    *  wizard passes the bundled adb so these work with zero user install. */
   adbBinary?: string;
+  /** Where the UI's bank-mode choice is persisted. */
+  proxyModeFile?: string;
 };
 
 export class SetupServer {
@@ -337,6 +339,20 @@ export class SetupServer {
           } catch (err) {
             // Surface a clear reason (e.g. mitmdump not installed) instead of a
             // silent failure that leaves the phone offline.
+            sendJson(res, 200, { ok: false, error: (err as Error).message, ...this.opts.proxy.status() });
+          }
+        }
+      },
+      { method: "POST", path: "/api/proxy/analytics-only", handler: async (req, res) => {
+          try {
+            const body = JSON.parse((await readRequestBody(req)) || "{}") as { enabled?: unknown };
+            const enabled = body.enabled === true;
+            await this.opts.proxy.setAnalyticsOnly(enabled);
+            if (this.opts.proxyModeFile) {
+              await writeFile(this.opts.proxyModeFile, JSON.stringify({ analyticsOnly: enabled }), "utf8");
+            }
+            sendJson(res, 200, { ok: true, ...this.opts.proxy.status() });
+          } catch (err) {
             sendJson(res, 200, { ok: false, error: (err as Error).message, ...this.opts.proxy.status() });
           }
         }

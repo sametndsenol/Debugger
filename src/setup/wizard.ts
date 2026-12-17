@@ -1,4 +1,5 @@
 import { resolve, join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { ensureDir } from "../utils/fs.js";
 import { log } from "../utils/log.js";
 import { renderQrTerminal } from "./qr.js";
@@ -110,6 +111,16 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
   const runRoot = resolve(cwd, config.reports.outputDir, "setup-session");
   await ensureDir(runRoot);
 
+  // Bank mode chosen in the UI survives restarts via proxy-mode.json.
+  const proxyModeFile = join(cwd, "proxy-mode.json");
+  let analyticsOnly = config.capture.analyticsOnly;
+  try {
+    const saved = JSON.parse(await readFile(proxyModeFile, "utf8")) as { analyticsOnly?: unknown };
+    if (typeof saved.analyticsOnly === "boolean") analyticsOnly = saved.analyticsOnly;
+  } catch {
+    // no saved choice yet
+  }
+
   const proxy = new ProxyManager({
     host: config.proxy.host,
     port: config.proxy.port,
@@ -118,7 +129,8 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     vendors: config.capture.vendors,
     extraHosts: config.capture.extraHosts,
     scriptPath: opts.proxyScriptPath,
-    captureAll: config.capture.captureAll
+    captureAll: config.capture.captureAll,
+    analyticsOnly
   });
   if (autoStartProxy) {
     if (printTerminalUi) log.step(`Starting proxy on ${config.proxy.host}:${config.proxy.port}`);
@@ -147,7 +159,8 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     androidPackageName: config.android.packageName,
     initialCert: cert,
     reportsDir: resolve(cwd, config.reports.outputDir),
-    adbBinary: adbBinary ?? undefined
+    adbBinary: adbBinary ?? undefined,
+    proxyModeFile
   });
   if (printTerminalUi) log.step(`Starting setup web server on ${config.setup.bindHost}:${webPort}`);
   await server.start();

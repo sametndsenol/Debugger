@@ -146,7 +146,26 @@ export type MitmproxyOptions = {
    *  host filter list. Use for debugging when an SDK uses an unexpected
    *  host. UI surfaces these as vendor="unknown". */
   captureAll?: boolean;
+  /** "Bank mode": only TLS-intercept the known analytics hosts (+extraHosts).
+   *  Every other connection is tunnelled through untouched, so apps that pin
+   *  their own API certificate (banks, fintech) keep working while their
+   *  Firebase/Adjust/… traffic is still decrypted and captured. */
+  analyticsOnly?: boolean;
 };
+
+/** Build one mitmproxy `allow_hosts` regex matching the analytics hosts (and
+ *  any subdomain), e.g. `(^|\.)(app-measurement\.com|adjust\.com)(:\d+)?$`.
+ *  Patterns may carry a path (google-analytics.com/g/collect) — only the host
+ *  part matters at the connection level. */
+export function analyticsAllowHostsRegex(extraHosts: string[]): string {
+  const hosts = new Set<string>();
+  for (const p of allHostPatterns(extraHosts)) {
+    const host = p.trim().replace(/^[a-z]+:\/\//i, "").split("/")[0]!.toLowerCase();
+    if (host) hosts.add(host);
+  }
+  const escaped = [...hosts].map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return `(^|\\.)(${escaped.join("|")})(:\\d+)?$`;
+}
 
 export class MitmproxyRunner {
   private proc: Subprocess | null = null;
@@ -178,6 +197,9 @@ export class MitmproxyRunner {
       script,
       "--quiet"
     ];
+    if (this.opts.analyticsOnly) {
+      args.push("--allow-hosts", analyticsAllowHostsRegex(this.opts.extraHosts));
+    }
 
     // Resolve mitmdump up front so a missing install fails loudly here (the
     // caller surfaces this message in the UI) rather than hanging/30s-timing-out.

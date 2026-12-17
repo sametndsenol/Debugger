@@ -16,6 +16,32 @@ export type SetupContext = {
 };
 
 const STATUS_SCRIPT = `
+// Bank mode: only analytics hosts are decrypted; the app's own (pinned) API
+// traffic is tunnelled untouched so it keeps working behind the proxy.
+async function toggleBankMode(el) {
+  el.dataset.busy = '1';
+  el.disabled = true;
+  try {
+    const r = await (await fetch('/api/proxy/analytics-only', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: el.checked })
+    })).json();
+    if (r.ok === false) {
+      el.checked = !el.checked;
+      if (typeof showToast === 'function') showToast('Banka modu değiştirilemedi: ' + (r.error || ''), 'error');
+    } else if (typeof showToast === 'function') {
+      showToast(el.checked
+        ? 'Banka modu açık — uygulamayı tamamen kapatıp yeniden aç'
+        : 'Banka modu kapalı — tüm trafik çözülüyor', 'success');
+    }
+  } catch (e) {
+    el.checked = !el.checked;
+  } finally {
+    el.disabled = false;
+    delete el.dataset.busy;
+  }
+}
+
 async function refreshStatus() {
   try {
     const r = await fetch('/api/status', { cache: 'no-store' });
@@ -32,6 +58,8 @@ async function refreshStatus() {
     const phoneHost = (d.setup && d.setup.proxyHost) ? d.setup.proxyHost : d.proxy.host;
     setText('proxy-host', phoneHost + ':' + d.proxy.port);
     setText('captured-count', String(d.proxy.capturedCount));
+    const bankToggle = document.getElementById('bank-mode');
+    if (bankToggle && !bankToggle.dataset.busy) bankToggle.checked = !!d.proxy.analyticsOnly;
     // Keep any proxy-host / lan-ip / setup-url fields on the page in sync so a
     // Wi-Fi change is reflected after an "IP yenile".
     if (d.setup) {
@@ -858,6 +886,12 @@ function renderStatusBlock(showTestBtn = false): string {
   return `
     <div class="kv">
       <div>Proxy Status</div><div><span class="pill idle" id="pill-proxy">checking…</span> <code id="proxy-host">--</code></div>
+      <div>Banka modu</div><div>
+        <label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
+          <input type="checkbox" id="bank-mode" onchange="toggleBankMode(this)" style="margin-top:3px;">
+          <span>Sadece analitik trafiğini çöz<br><span style="opacity:.65; font-size:12px;">Banka gibi sertifika sabitleyen (SSL pinning) uygulamalar "internet yok" / "güncelle" diyorsa aç. Firebase, Adjust, Insider… yakalanır; uygulamanın kendi trafiğine dokunulmaz.</span></span>
+        </label>
+      </div>
       <div>Captured Requests</div><div><strong id="captured-count" style="font-size:14px; color:#a5b4fc;">0</strong></div>
       <div>Last Event</div><div><code id="last-event">no events yet</code></div>
       <div>CA Certificate</div><div><span class="pill idle" id="pill-cert">checking…</span></div>
