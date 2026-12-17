@@ -17,6 +17,7 @@ const state = {
   // Dataroid ships performance (apm:httpCall) + config fetches alongside real
   // events; hidden by default so the tab reads like an event stream.
   hideDataroidNoise: true,
+  paramSearch: '',
   events: [],         // newest first, capped at 500 client-side
   selectedId: null,
   lastSeen: null,
@@ -43,6 +44,8 @@ function switchTab(tab) {
   });
   const noise = $('dataroid-noise-wrap');
   if (noise) noise.style.display = tab === 'dataroid' ? 'flex' : 'none';
+  const adj = $('adjust-csv-wrap');
+  if (adj) adj.style.display = tab === 'adjust' ? 'flex' : 'none';
   render();
   void poll();
 }
@@ -108,11 +111,170 @@ function playBeep() {
   }
 }
 
+// --- Adjust token -> event name (from the dashboard's CSV export) ---------
+// Stored in localStorage so the mapping survives restarts.
+var ADJUST_KEY = 'adjustTokenNames';
+function loadAdjustNames() {
+  try { return JSON.parse(localStorage.getItem(ADJUST_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+var adjustNames = loadAdjustNames();
+
+function adjustTokenOf(evt) {
+  if (!evt || evt.vendor !== 'adjust') return null;
+  var p = evt.params || {};
+  var t = p.token || p.event_token;
+  if (!t && evt.event && evt.event.indexOf('event:') === 0) t = evt.event.slice(6);
+  return t ? String(t) : null;
+}
+function adjustNameOf(evt) {
+  var t = adjustTokenOf(evt);
+  return t ? (adjustNames[t] || null) : null;
+}
+
+// Minimal CSV parser (quoted fields, "" escapes, comma/semicolon).
+function parseCsv(text) {
+  var NL = String.fromCharCode(10), CR = String.fromCharCode(13);
+  var firstLine = text.split(NL)[0] || '';
+  var sep = firstLine.split(';').length > firstLine.split(',').length ? ';' : ',';
+  var rows = [], row = [], cell = '', q = false;
+  for (var i = 0; i < text.length; i++) {
+    var ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else { q = false; } }
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(cell); cell = ''; }
+    else if (ch === NL) { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch !== CR) cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(function (r) { return r.some(function (c) { return c.trim() !== ''; }); });
+}
+
+function importAdjustCsv(file) {
+  var reader = new FileReader();
+  reader.onload = function () {
+    var text = String(reader.result || '');
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    var rows = parseCsv(text);
+    if (!rows.length) { showToast('CSV boş görünüyor', 'error'); return; }
+    var head = rows[0].map(function (h) { return h.trim().toLowerCase(); });
+    var ti = head.indexOf('token'), ni = head.indexOf('name');
+    var start = 1;
+    if (ti === -1 || ni === -1) { ti = 0; ni = 1; start = 0; }
+    var added = 0;
+    for (var i = start; i < rows.length; i++) {
+      var tok = (rows[i][ti] || '').trim(), name = (rows[i][ni] || '').trim();
+      if (tok && name) { adjustNames[tok] = name; added++; }
+    }
+    localStorage.setItem(ADJUST_KEY, JSON.stringify(adjustNames));
+    updateAdjustStatus();
+    render();
+    showToast(added + ' Adjust event adı yüklendi', added ? 'success' : 'error');
+  };
+  reader.readAsText(file);
+}
+
+function clearAdjustNames() {
+  adjustNames = {};
+  localStorage.removeItem(ADJUST_KEY);
+  updateAdjustStatus();
+  render();
+  showToast('Adjust event adları temizlendi', 'success');
+}
+
+function updateAdjustStatus() {
+  var n = Object.keys(adjustNames).length;
+  var el = $('adjust-csv-status');
+  if (el) el.textContent = n ? (n + ' token eşleşmesi') : 'eşleşme yok';
+  var clr = $('adjust-csv-clear');
+  if (clr) clr.style.display = n ? '' : 'none';
+}
+
+// --- Search inside the selected event's parameters ----------------------
+function applyParamSearch() {
+  var q = (state.paramSearch || '').trim().toLowerCase();
+  var root = $('detail');
+  if (!root) return;
+  var shown = 0;
+  root.querySelectorAll('details.param-group').forEach(function (g) {
+    var any = false;
+    g.querySelectorAll('tbody > tr').forEach(function (tr) {
+      var hit = !q || tr.textContent.toLowerCase().indexOf(q) !== -1;
+      tr.style.display = hit ? '' : 'none';
+      if (hit) { any = true; shown++; }
+    });
+    g.style.display = any || !q ? '' : 'none';
+    if (q && any) g.open = true;
+  });
+  var info = $('param-search-info');
+  if (info) info.textContent = q ? (shown + ' eşleşme') : '';
+}
+
+// --- Drag-to-reorder vendor tabs (order kept in localStorage) ----------
+var TAB_ORDER_KEY = 'liveTabOrder';
+function applySavedTabOrder() {
+  var bar = document.querySelector('.tab-bar');
+  if (!bar) return;
+  var saved;
+  try { saved = JSON.parse(localStorage.getItem(TAB_ORDER_KEY) || '[]'); } catch (e) { saved = []; }
+  if (!Array.isArray(saved)) return;
+  saved.forEach(function (tab) {
+    var b = bar.querySelector('.tab-btn[data-tab="' + tab + '"]');
+    if (b) bar.appendChild(b);
+  });
+  // tabs added in newer versions (not in the saved order) keep their place at the end
+  bar.querySelectorAll('.tab-btn').forEach(function (b) {
+    if (saved.indexOf(b.dataset.tab) === -1) bar.appendChild(b);
+  });
+}
+function saveTabOrder() {
+  var order = Array.prototype.map.call(document.querySelectorAll('.tab-bar .tab-btn'), function (b) { return b.dataset.tab; });
+  localStorage.setItem(TAB_ORDER_KEY, JSON.stringify(order));
+}
+function setupTabDrag() {
+  var bar = document.querySelector('.tab-bar');
+  if (!bar) return;
+  var dragging = null;
+  bar.querySelectorAll('.tab-btn').forEach(function (b) {
+    b.setAttribute('draggable', 'true');
+    b.addEventListener('dragstart', function (e) {
+      dragging = b;
+      b.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', b.dataset.tab); } catch (err) {}
+    });
+    b.addEventListener('dragend', function () {
+      b.classList.remove('dragging');
+      bar.querySelectorAll('.drop-before,.drop-after').forEach(function (x) { x.classList.remove('drop-before', 'drop-after'); });
+      dragging = null;
+      saveTabOrder();
+    });
+    b.addEventListener('dragover', function (e) {
+      if (!dragging || dragging === b) return;
+      e.preventDefault();
+      var rect = b.getBoundingClientRect();
+      var after = e.clientX > rect.left + rect.width / 2;
+      bar.querySelectorAll('.drop-before,.drop-after').forEach(function (x) { x.classList.remove('drop-before', 'drop-after'); });
+      b.classList.add(after ? 'drop-after' : 'drop-before');
+    });
+    b.addEventListener('drop', function (e) {
+      if (!dragging || dragging === b) return;
+      e.preventDefault();
+      var rect = b.getBoundingClientRect();
+      var after = e.clientX > rect.left + rect.width / 2;
+      bar.insertBefore(dragging, after ? b.nextSibling : b);
+    });
+  });
+}
+
 function matchesSearch(evt) {
   if (state.hideDataroidNoise && evt.vendor === 'dataroid' && /^(apm:|config:|collect:)/.test(evt.event || '')) return false;
   if (!state.search) return true;
   const q = state.search.toLowerCase();
   if (evt.event && evt.event.toLowerCase().includes(q)) return true;
+  var adjName = adjustNameOf(evt);
+  if (adjName && adjName.toLowerCase().includes(q)) return true;
   if (evt.vendor && evt.vendor.toLowerCase().includes(q)) return true;
   try {
     if (JSON.stringify(evt.params).toLowerCase().includes(q)) return true;
@@ -508,6 +670,9 @@ function renderRawBody(evt) {
 }
 
 function render() {
+  const activeEl = document.activeElement;
+  const paramSearchFocus = activeEl && activeEl.id === 'param-search'
+    ? { start: activeEl.selectionStart, end: activeEl.selectionEnd } : null;
   const list = $('event-list');
   const filtered = state.events.filter(matchesSearch);
   const counts = state.events.reduce(function (acc, e) {
@@ -537,7 +702,9 @@ function render() {
     return '<li class="evt' + (isSel ? ' sel' : '') + isNew + '" data-id="' + evt.id + '">' +
       '<div class="evt-row1">' +
         '<span class="evt-vendor v-' + evt.vendor + '">' + evt.vendor + '</span>' +
-        '<span class="evt-name">' + escapeHtml(evt.event) + '</span>' +
+        '<span class="evt-name">' + escapeHtml(evt.event) +
+          (adjustNameOf(evt) ? ' <span class="adj-name">' + escapeHtml(adjustNameOf(evt)) + '</span>' : '') +
+        '</span>' +
         '<span class="evt-time">' + time + '</span>' +
       '</div>' +
       (evt.user && evt.user.id ? '<div class="evt-row2">user_id: <code>' + evt.user.id + '</code></div>' : '') +
@@ -546,6 +713,7 @@ function render() {
 
   list.querySelectorAll('li.evt').forEach(function (li) {
     li.addEventListener('click', function () {
+      if (state.selectedId !== li.dataset.id) state.paramSearch = '';
       state.selectedId = li.dataset.id;
       render();
     });
@@ -563,7 +731,9 @@ function render() {
       $('detail').innerHTML =
         '<div class="kv" style="border-bottom:1px solid rgba(255,255,255,0.05); padding-bottom:16px; margin-bottom:16px;">' +
           '<div>Vendor</div><div><span class="evt-vendor v-' + evt.vendor + '">' + evt.vendor + '</span></div>' +
-          '<div>Event Name</div><div style="font-size:15px; font-weight:700; color:#fff;">' + escapeHtml(evt.event) + '</div>' +
+          '<div>Event Name</div><div style="font-size:15px; font-weight:700; color:#fff;">' + escapeHtml(evt.event) +
+            (adjustNameOf(evt) ? '<div class="adj-name" style="font-size:13px; margin-top:4px;">' + escapeHtml(adjustNameOf(evt)) + '</div>' : '') +
+          '</div>' +
           '<div>Received At</div><div>' + (evt.receivedAt ? new Date(evt.receivedAt).toLocaleString() : '') + '</div>' +
           '<div>Host</div><div><code>' + escapeHtml((evt.raw && evt.raw.host) || '') + '</code></div>' +
           '<div>Path</div><div><code style="word-break:break-all; color:#93c5fd;">' + (method ? escapeHtml(method) + ' ' : '') + escapeHtml((evt.raw && evt.raw.path) || '') + '</code></div>' +
@@ -574,7 +744,21 @@ function render() {
           '<h3 style="margin:0; border:0; padding:0; font-size:12px;">Parameters (' + totalParams + ')</h3>' +
           '<button class="btn secondary" style="padding:4px 8px; font-size:11px;" data-json="' + escapeHtml(JSON.stringify(evt.params)) + '" onclick="copyParams(this)">Copy JSON</button>' +
         '</div>' +
+        '<div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">' +
+          '<input id="param-search" placeholder="Parametrelerde ara (anahtar veya değer)…" autocomplete="off" style="flex:1;" value="' + escapeHtml(state.paramSearch) + '">' +
+          '<span id="param-search-info" style="font-size:11px; color:var(--text-muted); white-space:nowrap;"></span>' +
+        '</div>' +
         '<div class="param-groups">' + groupsHtml + rawBodyHtml + '</div>';
+      // The detail pane is rebuilt on every poll: keep typing focus/caret.
+      const ps = $('param-search');
+      if (ps) {
+        ps.addEventListener('input', function () { state.paramSearch = ps.value; applyParamSearch(); });
+        if (paramSearchFocus) {
+          ps.focus();
+          try { ps.setSelectionRange(paramSearchFocus.start, paramSearchFocus.end); } catch (e) {}
+        }
+      }
+      applyParamSearch();
     }
   }
 }
@@ -729,9 +913,21 @@ function updateMinimap() {
 }
 
 document.addEventListener('DOMContentLoaded', function () {
+  applySavedTabOrder();
+  setupTabDrag();
   document.querySelectorAll('.tab-btn').forEach(function (b) {
     b.addEventListener('click', function () { switchTab(b.dataset.tab); });
   });
+  $('adjust-csv-input').addEventListener('change', function (e) {
+    const f = e.target.files && e.target.files[0];
+    if (f) importAdjustCsv(f);
+    e.target.value = '';
+  });
+  $('adjust-csv-clear').addEventListener('click', clearAdjustNames);
+  updateAdjustStatus();
+  // Open on whichever tab the user dragged to the front.
+  const firstTab = document.querySelector('.tab-bar .tab-btn');
+  if (firstTab && firstTab.dataset.tab !== state.activeTab) switchTab(firstTab.dataset.tab);
   $('btn-pause').addEventListener('click', togglePause);
   $('btn-clear').addEventListener('click', window.clearBuffer);
   $('btn-export').addEventListener('click', window.exportSample);
@@ -759,6 +955,11 @@ const LIVE_STYLES = `
   .tab-bar { display: flex; gap: 4px; margin: 0 0 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 0; }
   .tab-btn { background: transparent; color: var(--text-muted); border: 0; border-bottom: 2px solid transparent; padding: 10px 14px; border-radius: 0; cursor: pointer; font-size: 13px; font-weight: 500; margin-bottom: -1px; transition: all 0.15s; }
   .tab-btn:hover { color: #fff; }
+  .tab-btn[draggable="true"] { cursor: grab; }
+  .tab-btn.dragging { opacity: 0.4; }
+  .tab-btn.drop-before { box-shadow: inset 2px 0 0 #a5b4fc; }
+  .tab-btn.drop-after { box-shadow: inset -2px 0 0 #a5b4fc; }
+  .adj-name { color: #c4b5fd; font-weight: 500; }
   .tab-btn.active { color: #fff; border-bottom-color: #fff; }
   
   .live-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
@@ -881,6 +1082,14 @@ export function renderLive(): string {
 
     <div class="live-toolbar">
       <input id="search" placeholder="Filter by event, parameter key or value..." autocomplete="off" />
+      <div id="adjust-csv-wrap" style="display:none; align-items:center; gap:8px; font-size:12px; white-space:nowrap;">
+        <label class="btn secondary" style="cursor:pointer; padding:6px 10px;" title="Adjust panelinden indirilen event listesi (token,name)">
+          Adjust CSV yükle
+          <input type="file" id="adjust-csv-input" accept=".csv,text/csv" style="display:none;">
+        </label>
+        <span id="adjust-csv-status" style="color:var(--text-muted);"></span>
+        <button id="adjust-csv-clear" class="btn secondary" style="padding:4px 8px; font-size:11px; display:none;">Temizle</button>
+      </div>
       <label id="dataroid-noise-wrap" style="display:none; align-items:center; gap:6px; font-size:12px; white-space:nowrap; cursor:pointer;">
         <input type="checkbox" id="dataroid-noise" checked> APM / config kayıtlarını gizle
       </label>
