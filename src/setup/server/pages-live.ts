@@ -10,9 +10,13 @@ const state = {
     tiktok:    ['tiktok'],
     insider:   ['insider'],
     amplitude: ['amplitude'],
+    dataroid:  ['dataroid'],
     other:     ['unknown']
   },
   activeTab: 'analytics',
+  // Dataroid ships performance (apm:httpCall) + config fetches alongside real
+  // events; hidden by default so the tab reads like an event stream.
+  hideDataroidNoise: true,
   events: [],         // newest first, capped at 500 client-side
   selectedId: null,
   lastSeen: null,
@@ -37,6 +41,8 @@ function switchTab(tab) {
   document.querySelectorAll('.tab-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
   });
+  const noise = $('dataroid-noise-wrap');
+  if (noise) noise.style.display = tab === 'dataroid' ? 'flex' : 'none';
   render();
   void poll();
 }
@@ -103,6 +109,7 @@ function playBeep() {
 }
 
 function matchesSearch(evt) {
+  if (state.hideDataroidNoise && evt.vendor === 'dataroid' && /^(apm:|config:|collect:)/.test(evt.event || '')) return false;
   if (!state.search) return true;
   const q = state.search.toLowerCase();
   if (evt.event && evt.event.toLowerCase().includes(q)) return true;
@@ -350,6 +357,22 @@ function groupParams(vendor, params) {
     return groups;
   }
 
+  if (vendor === 'dataroid') {
+    const superProps = pull(function(k){ return k === 'super_properties'; });
+    const session = pull(function(k){
+      return k === 'session_id' || k === 'session_duration_ms' || k === 'event_id';
+    });
+    const app = pull(function(k){
+      return k === 'app_package' || k === 'app_version' || k === 'app_build' || k === 'sdk_version' ||
+             k === 'language' || k === 'country' || k === 'timezone';
+    });
+    push('Event Attributes', '📦', remaining, { highlight: true });
+    push('Super Properties', '👤', superProps);
+    push('Session',          '⏱', session);
+    push('App & SDK',        '📱', app, { collapsed: true });
+    return groups;
+  }
+
   if (vendor === 'unknown') {
     const meta = pull(function(k){
       return k === 'method' || k === 'path' || k === 'contentType' || k === 'bodyBytes';
@@ -514,7 +537,7 @@ function render() {
     return '<li class="evt' + (isSel ? ' sel' : '') + isNew + '" data-id="' + evt.id + '">' +
       '<div class="evt-row1">' +
         '<span class="evt-vendor v-' + evt.vendor + '">' + evt.vendor + '</span>' +
-        '<span class="evt-name">' + evt.event + '</span>' +
+        '<span class="evt-name">' + escapeHtml(evt.event) + '</span>' +
         '<span class="evt-time">' + time + '</span>' +
       '</div>' +
       (evt.user && evt.user.id ? '<div class="evt-row2">user_id: <code>' + evt.user.id + '</code></div>' : '') +
@@ -713,6 +736,10 @@ document.addEventListener('DOMContentLoaded', function () {
   $('btn-clear').addEventListener('click', window.clearBuffer);
   $('btn-export').addEventListener('click', window.exportSample);
   $('btn-sound').addEventListener('click', toggleSound);
+  $('dataroid-noise').addEventListener('change', function (e) {
+    state.hideDataroidNoise = e.target.checked;
+    render();
+  });
   $('search').addEventListener('input', function (e) {
     state.search = e.target.value;
     render();
@@ -768,6 +795,7 @@ const LIVE_STYLES = `
   .evt-vendor.v-facebook { background: rgba(37, 99, 235, 0.12); color: #60a5fa; border: 1px solid rgba(37, 99, 235, 0.25); }
   .evt-vendor.v-tiktok { background: rgba(0, 242, 234, 0.12); color: #00f2ea; border: 1px solid rgba(0, 242, 234, 0.25); }
   .evt-vendor.v-insider { background: rgba(250, 204, 21, 0.12); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.25); }
+  .evt-vendor.v-dataroid { background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25); }
   .evt-vendor.v-amplitude { background: rgba(20, 184, 166, 0.12); color: #2dd4bf; border: 1px solid rgba(20, 184, 166, 0.25); }
   .evt-vendor.v-unknown { background: rgba(107, 114, 128, 0.12); color: #9ca3af; border: 1px solid rgba(107, 114, 128, 0.25); }
   
@@ -835,6 +863,7 @@ export function renderLive(): string {
       <button class="tab-btn" data-tab="tiktok">TikTok</button>
       <button class="tab-btn" data-tab="insider">Insider</button>
       <button class="tab-btn" data-tab="amplitude">Amplitude</button>
+      <button class="tab-btn" data-tab="dataroid">Dataroid</button>
       <button class="tab-btn" data-tab="other">Other / Debug</button>
     </div>
 
@@ -852,6 +881,9 @@ export function renderLive(): string {
 
     <div class="live-toolbar">
       <input id="search" placeholder="Filter by event, parameter key or value..." autocomplete="off" />
+      <label id="dataroid-noise-wrap" style="display:none; align-items:center; gap:6px; font-size:12px; white-space:nowrap; cursor:pointer;">
+        <input type="checkbox" id="dataroid-noise" checked> APM / config kayıtlarını gizle
+      </label>
       <button id="btn-pause" class="btn secondary">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
         Pause

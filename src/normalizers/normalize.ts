@@ -9,6 +9,7 @@ import { normalizeTikTok } from "./tiktok-normalizer.js";
 import { normalizeAppsFlyer } from "./appsflyer-normalizer.js";
 import { normalizeInsider } from "./insider-normalizer.js";
 import { normalizeAmplitude } from "./amplitude-normalizer.js";
+import { normalizeDataroid } from "./dataroid-normalizer.js";
 
 export type NormalizeOptions = {
   includeUnknown?: boolean;
@@ -36,6 +37,8 @@ export function normalizeRequest(
       return normalizeInsider(req);
     case "amplitude":
       return normalizeAmplitude(req);
+    case "dataroid":
+      return normalizeDataroid(req);
     default:
       if (opts.includeUnknown) {
         return [makeStubEvent(req, "unknown")];

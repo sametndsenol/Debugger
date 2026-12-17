@@ -318,7 +318,8 @@ function filterHostsByVendor(vendors: Vendor[], extra: string[]): string[] {
     facebook: ["facebook.com"],
     tiktok: ["tiktok", "byteoversea"],
     insider: ["useinsider", "inicontent"],
-    amplitude: ["amplitude"]
+    amplitude: ["amplitude"],
+    dataroid: ["dataroid"]
   };
   const allowed = new Set<string>(extra);
   for (const v of vendors) {

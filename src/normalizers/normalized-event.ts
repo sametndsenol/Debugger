@@ -1,4 +1,4 @@
-export type Vendor = "firebase" | "ga4" | "adjust" | "appsflyer" | "facebook" | "tiktok" | "insider" | "amplitude" | "unknown";
+export type Vendor = "firebase" | "ga4" | "adjust" | "appsflyer" | "facebook" | "tiktok" | "insider" | "amplitude" | "dataroid" | "unknown";
 
 export type NormalizedEvent = {
   id: string;

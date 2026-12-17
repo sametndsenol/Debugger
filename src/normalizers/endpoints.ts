@@ -89,6 +89,14 @@ export const VENDOR_ENDPOINTS: VendorEndpoint[] = [
       "unification.useinsider.com",
       "inicontent.com"
     ]
+  },
+  {
+    vendor: "dataroid",
+    patterns: [
+      // SaaS: <tenant>.api.dataroid.com. Banks often self-host on their own
+      // domain (dataroid.<bank>…), so match the keyword, not a fixed host.
+      "dataroid"
+    ]
   }
 ];
 

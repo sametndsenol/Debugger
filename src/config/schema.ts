@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const VendorSchema = z.enum(["firebase", "ga4", "adjust", "appsflyer", "facebook", "tiktok", "insider", "amplitude"]);
+export const VendorSchema = z.enum(["firebase", "ga4", "adjust", "appsflyer", "facebook", "tiktok", "insider", "amplitude", "dataroid"]);
 export type Vendor = z.infer<typeof VendorSchema>;
 
 export const ConfigSchema = z
