@@ -35,6 +35,8 @@ export function buildAppMenu(getMainWindow: () => BrowserWindow | null, userData
         isMac ? { role: "close" } : { role: "quit" }
       ]
     },
+    // Without this role Cmd+C/V/X/A do not work in text fields on macOS.
+    { role: "editMenu" },
     {
       label: "View",
       submenu: [
@@ -57,7 +59,13 @@ export function buildAppMenu(getMainWindow: () => BrowserWindow | null, userData
         {
           label: "Project on GitHub",
           click: () => {
-            void shell.openExternal("https://github.com");
+            void shell.openExternal("https://github.com/sametndsenol/Debugger");
+          }
+        },
+        {
+          label: "Buy Me a Coffee ☕",
+          click: () => {
+            void shell.openExternal("https://github.com/sponsors/sametndsenol");
           }
         },
         { type: "separator" },

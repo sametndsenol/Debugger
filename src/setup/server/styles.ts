@@ -1,18 +1,18 @@
 export const SHARED_STYLES = `
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-
   :root {
     color-scheme: dark;
-    --bg-main: #09090b;
-    --bg-card: #18181b;
+    --bg-main: #0e0f11;
+    --bg-card: #17181b;
     --border-color: rgba(255, 255, 255, 0.08);
     --border-hover: rgba(255, 255, 255, 0.16);
-    --primary: #3b82f6;
-    --primary-hover: #2563eb;
+    --primary: #8b5cf6;
+    --primary-hover: #7c3aed;
+    --brand-cyan: #22d3ee;
+    --brand-violet: #a855f7;
     --text-main: #f4f4f5;
     --text-muted: #a1a1aa;
     --text-code: #e4e4e7;
-    --bg-code: #09090b;
+    --bg-code: #0e0f11;
   }
 
   * { box-sizing: border-box; }
@@ -20,7 +20,7 @@ export const SHARED_STYLES = `
   html, body {
     background: var(--bg-main);
     color: var(--text-main);
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     margin: 0;
     padding: 0;
     min-height: 100vh;
@@ -29,7 +29,7 @@ export const SHARED_STYLES = `
 
   /* Flat Top Header */
   header {
-    background: #18181b;
+    background: #131416;
     border-bottom: 1px solid var(--border-color);
     display: flex;
     justify-content: space-between;
@@ -50,14 +50,25 @@ export const SHARED_STYLES = `
     gap: 8px;
   }
 
+  header h1 span.brand {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+    background: none;
+    border: none;
+    padding: 0;
+  }
+
+  header h1 span.brand i {
+    font-style: normal;
+    color: var(--brand-violet);
+  }
+
   header h1 span {
-    font-size: 11px;
-    font-weight: 500;
+    font-size: 13px;
+    font-weight: 400;
     color: var(--text-muted);
-    background: rgba(255, 255, 255, 0.05);
-    padding: 2px 8px;
-    border-radius: 4px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   header nav {
@@ -93,7 +104,6 @@ export const SHARED_STYLES = `
     max-width: 1200px;
     margin: 32px auto 0;
     padding: 0 24px 40px;
-    animation: fadeIn 0.2s ease-out;
   }
   
   main.wide {
@@ -134,7 +144,7 @@ export const SHARED_STYLES = `
   
   .kv {
     display: grid;
-    grid-template-columns: 160px 1fr;
+    grid-template-columns: 160px minmax(0, 1fr);
     gap: 12px 24px;
     align-items: center;
     font-size: 13px;
@@ -145,26 +155,22 @@ export const SHARED_STYLES = `
     color: var(--text-muted);
     font-weight: 500;
     font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+
   }
   
   .kv code {
-    background: rgba(0, 0, 0, 0.2);
-    border: 1px solid var(--border-color);
-    padding: 3px 8px;
-    border-radius: 4px;
-    font-family: 'JetBrains Mono', monospace;
+    background: none;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 12px;
-    color: #60a5fa;
+    color: var(--text-code);
     word-break: break-all;
   }
 
   /* Flat Developer Buttons */
   button, .btn {
-    background: #ffffff;
-    color: #09090b;
-    border: 1px solid #ffffff;
+    background: #ececee;
+    color: #111214;
+    border: 1px solid #ececee;
     padding: 8px 16px;
     border-radius: 6px;
     font-size: 13px;
@@ -180,8 +186,8 @@ export const SHARED_STYLES = `
   }
 
   button:hover, .btn:hover {
-    background: #e4e4e7;
-    border-color: #e4e4e7;
+    background: #ffffff;
+    border-color: #ffffff;
   }
 
   button:active, .btn:active {
@@ -196,15 +202,32 @@ export const SHARED_STYLES = `
 
   .btn.secondary {
     background: rgba(255, 255, 255, 0.05);
+
     color: #e4e4e7;
     border: 1px solid var(--border-color);
   }
 
   .btn.secondary:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.09);
     color: #ffffff;
     border-color: rgba(255, 255, 255, 0.15);
   }
+
+  .status-indicator { width: 8px; height: 8px; border-radius: 999px; background: #ef4444; display: inline-block; flex-shrink: 0; }
+  .status-indicator.active { background: #10b981; }
+
+  /* Vendor badges */
+  .evt-vendor { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; flex-shrink: 0; }
+  .evt-vendor.v-firebase { background: rgba(245, 158, 11, 0.12); color: #fb923c; border: 1px solid rgba(245, 158, 11, 0.25); }
+  .evt-vendor.v-ga4 { background: rgba(59, 130, 246, 0.12); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.25); }
+  .evt-vendor.v-adjust { background: rgba(139, 92, 246, 0.12); color: #a78bfa; border: 1px solid rgba(139, 92, 246, 0.25); }
+  .evt-vendor.v-appsflyer { background: rgba(236, 72, 153, 0.12); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.25); }
+  .evt-vendor.v-facebook { background: rgba(37, 99, 235, 0.12); color: #60a5fa; border: 1px solid rgba(37, 99, 235, 0.25); }
+  .evt-vendor.v-tiktok { background: rgba(0, 242, 234, 0.12); color: #00f2ea; border: 1px solid rgba(0, 242, 234, 0.25); }
+  .evt-vendor.v-insider { background: rgba(250, 204, 21, 0.12); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.25); }
+  .evt-vendor.v-dataroid { background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25); }
+  .evt-vendor.v-amplitude { background: rgba(20, 184, 166, 0.12); color: #2dd4bf; border: 1px solid rgba(20, 184, 166, 0.25); }
+  .evt-vendor.v-unknown { background: rgba(107, 114, 128, 0.12); color: #9ca3af; border: 1px solid rgba(107, 114, 128, 0.25); }
 
   /* Stepper Progress */
   .stepper {
@@ -257,7 +280,7 @@ export const SHARED_STYLES = `
 
   /* Form Fields */
   input, select, textarea {
-    background: #09090b;
+    background: #0e0f11;
     color: #fff;
     border: 1px solid var(--border-color);
     padding: 8px 12px;
@@ -309,7 +332,7 @@ export const SHARED_STYLES = `
 
   /* macOS Terminal Emulator UI */
   .terminal-window {
-    background: #18181b;
+    background: #17181b;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     overflow: hidden;
@@ -317,7 +340,7 @@ export const SHARED_STYLES = `
   }
 
   .terminal-header {
-    background: #09090b;
+    background: #0e0f11;
     border-bottom: 1px solid var(--border-color);
     padding: 8px 14px;
     display: flex;
@@ -339,7 +362,7 @@ export const SHARED_STYLES = `
 
   .terminal-title {
     font-size: 11px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     color: var(--text-muted);
   }
 
@@ -357,11 +380,11 @@ export const SHARED_STYLES = `
     padding: 16px;
     margin: 0;
     overflow-x: auto;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 12px;
     line-height: 1.6;
     color: var(--text-code);
-    background: #09090b;
+    background: #0e0f11;
     white-space: pre-wrap;
     word-break: break-all;
   }
@@ -372,9 +395,9 @@ export const SHARED_STYLES = `
     border: 1px solid var(--border-color);
     padding: 5px 10px;
     border-radius: 6px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 12px;
-    color: #60a5fa;
+    color: var(--text-code);
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -400,8 +423,10 @@ export const SHARED_STYLES = `
 
   .qr-container svg, .qr-container img {
     display: block;
-    max-width: 220px;
+    width: 220px;
+    max-width: 100%;
     height: auto;
+    aspect-ratio: 1;
     border-radius: 4px;
   }
 
@@ -417,7 +442,7 @@ export const SHARED_STYLES = `
   }
 
   .toast {
-    background: #18181b;
+    background: #17181b;
     border: 1px solid var(--border-color);
     color: #fff;
     padding: 10px 16px;
@@ -484,7 +509,7 @@ export const SHARED_STYLES = `
     max-width: 500px;
     height: max-content;
     max-height: 400px;
-    background: #18181b;
+    background: #17181b;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     overflow: hidden;
@@ -551,7 +576,7 @@ export const SHARED_STYLES = `
 
   .cmd-shortcut {
     font-size: 10px;
-    font-family: 'JetBrains Mono', monospace;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     background: rgba(255, 255, 255, 0.05);
     padding: 2px 6px;
     border-radius: 4px;
@@ -564,7 +589,7 @@ export const SHARED_STYLES = `
     justify-content: flex-end;
     gap: 12px;
     padding: 8px 16px;
-    background: #09090b;
+    background: #0e0f11;
     border-top: 1px solid var(--border-color);
     font-size: 11px;
     color: var(--text-muted);
@@ -577,12 +602,23 @@ export const SHARED_STYLES = `
   ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); }
 
   /* Grid Layouts */
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
   .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
   .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 
   @media (max-width: 768px) {
-    .grid2, .grid3, .grid4 { grid-template-columns: 1fr; }
+    .grid2, .grid3, .grid4 { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .kv > div, .copy, #cert-fp { overflow-wrap: anywhere; }
+  @media (max-width: 560px) {
+    main { margin-top: 16px; padding: 0 12px 32px; }
+    header { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+    header nav { width: 100%; overflow-x: auto; }
+    header nav a { white-space: nowrap; padding: 6px 8px; }
+    .card { padding: 16px; }
+    .kv { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .kv > div:nth-child(even) { margin-bottom: 10px; }
     header { flex-direction: column; gap: 10px; padding: 12px; }
   }
 
@@ -601,14 +637,8 @@ export type LayoutOptions = {
 
 export function layout(title: string, body: string, opts: LayoutOptions = {}): string {
   const mainClass = opts.wide ? "wide" : "";
-  const navItem = (href: string, label: string, key: string, iconSvg: string) =>
-    `<a href="${href}"${opts.activeNav === key ? ' class="active"' : ""}>${iconSvg}${escape(label)}</a>`;
-
-  // Standard SVG icons
-  const homeIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>`;
-  const liveIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>`;
-  const setupIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>`;
-  const aiIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3l1.8 4.6L18 9.4l-4.2 1.8L12 16l-1.8-4.8L6 9.4l4.2-1.8z"></path><path d="M19 14l.9 2.3L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.7z"></path></svg>`;
+  const navItem = (href: string, label: string, key: string) =>
+    `<a href="${href}"${opts.activeNav === key ? ' class="active"' : ""}>${escape(label)}</a>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -616,22 +646,21 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="view-transition" content="same-origin" />
-  <title>${escape(title)} · Analytics Test</title>
+  <title>${escape(title)} · Peek</title>
+  <link rel="icon" type="image/png" href="/logo.png" />
   <style>${SHARED_STYLES}</style>
 </head>
 <body>
   <header>
     <h1>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.5" style="margin-right:2px;">
-        <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
-      </svg>
-      Analytics Test <span>${escape(title)}</span>
+      <img src="/logo.png" width="26" height="26" alt="" style="border-radius:7px;display:block;" />
+      <span class="brand">peek<i>.</i></span>
     </h1>
     <nav>
-      ${navItem("/", "Home", "home", homeIcon)}
-      ${navItem("/live", "Live debug", "live", liveIcon)}
-      ${navItem("/setup", "Device setup", "setup", setupIcon)}
-      ${navItem("/ai", "AI Validate", "ai", aiIcon)}
+      ${navItem("/", "Home", "home")}
+      ${navItem("/live", "Live debug", "live")}
+      ${navItem("/setup", "Device setup", "setup")}
+      ${navItem("/ai", "AI Validate", "ai")}
     </nav>
   </header>
 
@@ -659,11 +688,19 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
   <script>
     // Copy to clipboard helper with Toast
     window.copyText = function(text, label = 'Content') {
-      navigator.clipboard.writeText(text).then(() => {
-        showToast(label + ' copied to clipboard!', 'success');
-      }).catch(err => {
-        showToast('Failed to copy text', 'error');
-      });
+      // Phones open this page over plain http, where navigator.clipboard is missing.
+      const fallback = () => {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed; top:0; left:0; opacity:0;';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        if (!ok) throw new Error('copy failed');
+      };
+      const job = navigator.clipboard ? navigator.clipboard.writeText(text).catch(fallback) : Promise.resolve().then(fallback);
+      job.then(() => showToast(label + ' copied', 'success')).catch(() => showToast('Could not copy', 'error'));
     };
 
     // Modal popup for warnings that need a decision / a way out (unlike a
@@ -677,11 +714,11 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
       const esc = (s) => String(s == null ? '' : s)
         .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
         .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-      const actions = (opts.actions && opts.actions.length ? opts.actions : [{ label: 'Tamam', primary: true }]);
+      const actions = (opts.actions && opts.actions.length ? opts.actions : [{ label: 'OK', primary: true }]);
       overlay.innerHTML =
         '<div class="popup-box" role="dialog" aria-modal="true">' +
           (opts.icon ? '<div class="popup-icon">' + opts.icon + '</div>' : '') +
-          '<h3>' + esc(opts.title || 'Bilgi') + '</h3>' +
+          '<h3>' + esc(opts.title || 'Notice') + '</h3>' +
           '<p>' + esc(opts.message || '') + '</p>' +
           '<div class="popup-actions">' +
             actions.map((a, i) => '<button class="btn ' + (a.primary ? '' : 'secondary') + '" data-i="' + i + '">' + esc(a.label) + '</button>').join('') +
@@ -711,10 +748,12 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
       const container = document.getElementById('toast-container');
       const toast = document.createElement('div');
       toast.className = 'toast ' + type;
+      // The message can contain captured or device text: never treat it as HTML.
       toast.innerHTML = (type === 'success' 
         ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>'
         : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>') 
-        + ' ' + message;
+        + ' ';
+      toast.appendChild(document.createTextNode(message));
       container.appendChild(toast);
       setTimeout(() => toast.classList.add('show'), 10);
       setTimeout(() => {
@@ -729,14 +768,14 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
       if (copyEl) {
         // Extract text content, stripping inline elements
         const text = copyEl.innerText || copyEl.textContent;
-        window.copyText(text.trim(), 'Configuration string');
+        window.copyText(text.trim(), 'Value');
       }
     });
 
     // Command Palette Logic
     const commands = [
       { name: 'Go to Home', action: () => window.location.href = '/', category: 'Navigation' },
-      { name: 'Open Live Debugger', action: () => window.location.href = '/live', category: 'Navigation' },
+      { name: 'Open Live debug', action: () => window.location.href = '/live', category: 'Navigation' },
       { name: 'Go to Device Setup', action: () => window.location.href = '/setup', category: 'Navigation' },
       { name: 'View Android Setup Instructions', action: () => window.location.href = '/setup/android', category: 'Navigation' },
       { name: 'View iOS Setup Instructions', action: () => window.location.href = '/setup/ios', category: 'Navigation' },
@@ -749,10 +788,10 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
       },
       { name: 'Export Live Events to CSV', action: () => {
           if (window.exportSample) window.exportSample();
-          else window.location.href = '/api/live/sample.csv?vendors=firebase,ga4,adjust,appsflyer,facebook,tiktok';
+          else window.location.href = '/api/live/sample.csv';
         }, category: 'Data Operations'
       },
-      { name: 'Auto-Configure Android Emulator Proxy', action: () => triggerAutoAdbProxy(), category: 'Device Operations' }
+      { name: 'Set Android Emulator Proxy', action: () => triggerAutoAdbProxy(), category: 'Device Operations' }
     ];
 
     let activeCmdIndex = 0;
@@ -764,6 +803,8 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
       if (show) {
         palette.style.display = 'flex';
         input.value = '';
+        filteredCmds = [...commands];
+        activeCmdIndex = 0;
         input.focus();
         renderCmds();
       } else {
@@ -781,7 +822,7 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
         const isActive = idx === activeCmdIndex ? ' active' : '';
         return '<div class="cmd-item' + isActive + '" onclick="runCmd(' + idx + ')">' +
           '<div class="cmd-item-label">' +
-            '<span style="font-size:11px;opacity:0.6;background:rgba(255,255,255,0.04);padding:2px 6px;border-radius:4px;text-transform:uppercase;">' + cmd.category + '</span>' +
+            '<span style="font-size:11px;opacity:0.6;">' + cmd.category + '</span>' +
             '<strong>' + cmd.name + '</strong>' +
           '</div>' +
           '<span class="cmd-shortcut">⏎</span>' +
@@ -797,25 +838,31 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
       }
     };
 
+    let proxyBusy = false;
     async function proxyAction(act) {
-      showToast('Triggering proxy ' + act + '...', 'success');
+      if (proxyBusy) return;
+      proxyBusy = true;
+      showToast(act === 'start' ? 'Starting proxy…' : 'Stopping proxy…', 'success');
       try {
         const r = await fetch('/api/proxy/' + act, { method: 'POST' });
         const d = await r.json().catch(function(){ return {}; });
         if (act === 'start' && d && d.ok === false) {
           // e.g. mitmdump not installed — show the actionable reason, not silence.
           if (window.showPopup) {
-            window.showPopup({ icon: '⚠️', title: 'Proxy başlatılamadı', message: d.error || 'Bilinmeyen hata',
-              actions: [{ label: 'Tamam', primary: true }] });
+            window.showPopup({ title: 'Could not start the proxy', message: d.error || 'Unknown error',
+              actions: [{ label: 'OK', primary: true }] });
           } else {
-            showToast(d.error || 'Proxy başlatılamadı', 'error');
+            showToast(d.error || 'Could not start the proxy', 'error');
           }
         } else {
-          showToast('Proxy ' + (act === 'start' ? 'started' : 'stopped') + ' successfully', 'success');
+          showToast('Proxy ' + (act === 'start' ? 'started' : 'stopped'), 'success');
         }
         if (window.refresh) window.refresh();
+        if (window.refreshStatus) window.refreshStatus();
       } catch(e) {
-        showToast('Failed to modify proxy: ' + e, 'error');
+        showToast('Could not ' + act + ' the proxy: ' + e, 'error');
+      } finally {
+        proxyBusy = false;
       }
     }
 
@@ -825,28 +872,28 @@ export function layout(title: string, body: string, opts: LayoutOptions = {}): s
     // events silently stop). On a changed IP we reload so the QR + all
     // server-rendered addresses regenerate.
     window.refreshNetwork = async function() {
-      showToast('IP yenileniyor…', 'success');
+      showToast('Refreshing IP…', 'success');
       try {
         const r = await fetch('/api/network/refresh', { method: 'POST' });
         const d = await r.json();
         if (!d.ok) {
           if (window.showPopup) {
-            window.showPopup({ icon: '⚠️', title: 'IP yenilenemedi', message: d.error || 'Bilinmeyen hata' });
+            window.showPopup({ title: 'Could not refresh the IP', message: d.error || 'Unknown error' });
           } else {
-            showToast(d.error || 'IP yenilenemedi', 'error');
+            showToast(d.error || 'Could not refresh the IP', 'error');
           }
           return;
         }
         if (d.changed) {
-          showToast('LAN IP güncellendi: ' + d.lanIp + ' — sayfa yenileniyor', 'success');
+          showToast('LAN IP updated: ' + d.lanIp + ' — reloading', 'success');
           setTimeout(() => window.location.reload(), 600);
         } else {
-          showToast('IP değişmedi: ' + d.lanIp, 'success');
+          showToast('IP unchanged: ' + d.lanIp, 'success');
           if (window.refresh) window.refresh();
           if (typeof refreshStatus === 'function') refreshStatus();
         }
       } catch (e) {
-        showToast('İstek başarısız: ' + e, 'error');
+        showToast('Request failed: ' + e, 'error');
       }
     };
 

@@ -82,6 +82,6 @@ jobs:
           ls -la out
           gh release create "$TAG" out/* \
             --repo "${{ github.repository }}" \
-            --title "Analytics Test $TAG" \
+            --title "Peek $TAG" \
             --generate-notes \
             --target "${{ github.sha }}"

@@ -49,7 +49,7 @@ export type ProxyConnection = {
   intercepted: boolean;
   /** The device rejected our certificate for this host (pinning). */
   tlsFailed: boolean;
-  /** Host was added by the user ("Yakala"). */
+  /** Host was added by the user ("Capture"). */
   watched: boolean;
 };
 
@@ -100,11 +100,14 @@ export class ProxyManager {
   private capturedCount = 0;
   private lastEvent: ProxyStatus["lastEvent"];
   private startedAt = 0;
+  private starting: Promise<void> | null = null;
   private tailStop: (() => Promise<void>) | null = null;
   // Rolling buffer of normalized events. Live debug pages tail this; older
   // events get dropped when the buffer fills. Configurable, defaults 2000.
   private readonly liveBuffer: NormalizedEvent[] = [];
   private readonly liveBufferMax = 2000;
+  /** Arrival number of the newest buffered event; the live page's cursor. */
+  private liveSeq = 0;
   private connTailStop: (() => Promise<void>) | null = null;
   private readonly conns = new Map<string, { count: number; lastSeen: string; tlsFailed: boolean }>();
 
@@ -116,7 +119,21 @@ export class ProxyManager {
     return this.runner !== null;
   }
 
+  /** Safe to call twice (double click): both callers share one launch. */
   async start(): Promise<void> {
+    this.starting ??= this.launch(false).finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  /** Apply changed options without losing the counters shown in the UI. */
+  private async restart(): Promise<void> {
+    await this.stop();
+    await this.launch(true);
+  }
+
+  private async launch(keepStats: boolean): Promise<void> {
     if (this.runner) return;
     await mkdir(dirname(this.opts.capturedFile), { recursive: true });
     await mkdir(dirname(this.opts.logFile), { recursive: true });
@@ -149,8 +166,10 @@ export class ProxyManager {
     }
     this.runner = runner;
     this.startedAt = Date.now();
-    this.capturedCount = 0;
-    this.lastEvent = undefined;
+    if (!keepStats) {
+      this.capturedCount = 0;
+      this.lastEvent = undefined;
+    }
     this.tailStop = await tailJsonl<CapturedRequest>(this.opts.capturedFile, (rec) => this.onRecord(rec));
     this.connTailStop = await tailJsonl<{ type?: string; host?: string; at?: string }>(connectionsFile, (rec) =>
       this.onConnection(rec)
@@ -205,13 +224,12 @@ export class ProxyManager {
     // A previous pinning failure may have been for the old mode — re-evaluate.
     const c = this.conns.get(h);
     if (c) c.tlsFailed = false;
-    if (this.runner) {
-      await this.stop();
-      await this.start();
-    }
+    if (this.runner) await this.restart();
   }
 
   async stop(): Promise<void> {
+    // Stop pressed while still starting: let it finish, then stop it.
+    if (this.starting) await this.starting.catch(() => undefined);
     const runner = this.runner;
     const stop = this.tailStop;
     this.runner = null;
@@ -228,10 +246,7 @@ export class ProxyManager {
   async setAnalyticsOnly(enabled: boolean): Promise<void> {
     if ((this.opts.analyticsOnly === true) === enabled) return;
     this.opts.analyticsOnly = enabled;
-    if (this.runner) {
-      await this.stop();
-      await this.start();
-    }
+    if (this.runner) await this.restart();
   }
 
   status(): ProxyStatus {
@@ -289,6 +304,7 @@ export class ProxyManager {
 
   private pushLive(evt: NormalizedEvent): void {
     this.liveBuffer.push(evt);
+    this.liveSeq++;
     if (this.liveBuffer.length > this.liveBufferMax) {
       this.liveBuffer.splice(0, this.liveBuffer.length - this.liveBufferMax);
     }
@@ -316,6 +332,21 @@ export class ProxyManager {
       if (out.length >= limit) break;
     }
     return out;
+  }
+
+  /**
+   * Events that arrived after `cursor`, newest first, plus the next cursor.
+   * Uses arrival order rather than timestamps, so bursts, equal timestamps and
+   * late events are never skipped. An unknown cursor (app restarted) starts over.
+   */
+  eventsAfter(cursor: number, vendors?: readonly string[]): { events: NormalizedEvent[]; cursor: number; reset: boolean } {
+    const reset = cursor > this.liveSeq;
+    const fresh = reset ? this.liveBuffer.length : Math.min(this.liveSeq - cursor, this.liveBuffer.length);
+    const wanted = vendors && vendors.length > 0 ? new Set<string>(vendors) : null;
+    const events = (fresh > 0 ? this.liveBuffer.slice(-fresh) : [])
+      .filter((e) => !wanted || wanted.has(e.vendor))
+      .reverse();
+    return { events, cursor: this.liveSeq, reset };
   }
 
   /** Total events in the rolling buffer (post-vendor-detection). */

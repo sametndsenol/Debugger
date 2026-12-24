@@ -1,10 +1,10 @@
-# Analytics Test
+# Peek
 
 **A free, open-source desktop tool for inspecting mobile analytics SDK traffic — live.**
 
 Point your phone (or emulator) at it and watch every analytics event fly by,
 already decoded and grouped: Firebase, GA4, Adjust, AppsFlyer, Meta/Facebook,
-TikTok, Insider, Amplitude — plus a raw view for everything else. It's the kind
+TikTok, Insider, Amplitude, Dataroid — plus a raw view for everything else. It's the kind
 of tool you reach for when you need to answer *"is the SDK actually sending
 what we think it's sending?"* without shipping a build to a data team.
 
@@ -15,6 +15,9 @@ Android) — no Python, no SDK, no separate install. Download, run, scan a QR.
 > certificate behind this project (yet), so the OS will warn you the first time
 > you run it. It's safe — the code is right here — you just have to click past
 > the warning once. See [Installing](#installing).
+
+> ☕ **Peek is free.** If it saved you some time, you can
+> [buy me a coffee through GitHub Sponsors](https://github.com/sponsors/sametndsenol).
 
 ---
 
@@ -37,13 +40,15 @@ Android) — no Python, no SDK, no separate install. Download, run, scan a QR.
   **system** trust store over adb, sets the proxy, and starts capture — the
   same trick HTTP Toolkit uses, so apps that ignore user certs (everything on
   Android 7+) are still decryptable.
+- **AI Validate.** Paste a tracking document, turn it into a spec with your own AI
+  key, then check live events against it (the comparison runs locally).
 - **CLI too.** The same engine runs headless for CI (`analytics-test run …`),
   with YAML expectations and JSON/HTML reports.
 
 ### Supported vendors
 
 Firebase Analytics · Google Analytics 4 · Adjust · AppsFlyer · Meta / Facebook ·
-TikTok · Insider · Amplitude — everything else shows in an **Other** tab with
+TikTok · Insider · Amplitude · Dataroid — everything else shows in an **Other** tab with
 the decoded raw body.
 
 ---
@@ -53,10 +58,12 @@ the decoded raw body.
 Grab the latest build from the [**Releases**](https://github.com/sametndsenol/Debugger/releases)
 page (or build it yourself — see [From source](#from-source)).
 
-- **`Analytics Test-<version>-x64.exe`** — Windows installer (recommended; opens
+- **`Peek-<version>-x64.exe`** — Windows installer (recommended; opens
   instantly, one-time install).
-- **`Analytics Test-<version>-portable.exe`** — single-file, no install (each
+- **`Peek-<version>-portable.exe`** — single-file, no install (each
   launch extracts to a temp dir, so first paint is a little slower).
+- **`Peek-<version>-arm64.dmg`** — macOS on Apple Silicon (a `.zip` is also
+  attached). Intel Macs: build from source.
 
 ### Getting past the "unsigned app" warning
 
@@ -67,8 +74,9 @@ The app is not code-signed, so:
 
 **macOS (Gatekeeper):** *"cannot be opened because the developer cannot be
 verified."*
-→ **Right-click** the app → **Open** → **Open** (only needed once). Or:
-`xattr -dr com.apple.quarantine "/Applications/Analytics Test.app"`.
+→ Try to open it once, then go to *System Settings → Privacy & Security* and click
+**Open Anyway** (only needed once). Or run:
+`xattr -dr com.apple.quarantine "/Applications/Peek.app"`.
 
 This warning is purely about the missing signature, not about what the app does.
 The full source is in this repo; you can also build it yourself.
@@ -83,7 +91,7 @@ The full source is in this repo; you can also build it yourself.
 4. Open **Live debug** and use your app — events stream in.
 
 > 💡 The computer and the phone must be on the **same Wi-Fi**. If you switch
-> networks, hit **IP yenile / Refresh IP** so the phone gets the new address.
+> networks, hit **Refresh IP** so the phone gets the new address.
 
 ### iOS (physical device or simulator)
 
@@ -105,7 +113,7 @@ On an emulator you can install a **system** cert, so *everything* is captured:
 
 1. Start the emulator (a *Google APIs* image — `adb root` must work; Play Store
    images are locked down).
-2. Device setup → **Android** → **⚡ Emülatörü tam hazırla (proxy + system CA)**.
+2. Device setup → **Android** → **Fully prepare emulator (proxy + system CA)**.
    This starts the proxy, points the emulator at it, and installs the CA into
    the system store.
 3. **Fully restart** the app under test, then open Live debug.
@@ -113,7 +121,7 @@ On an emulator you can install a **system** cert, so *everything* is captured:
 ### Android — rooted physical device
 
 Same idea, done in steps: connect over USB / wireless-debugging QR, then
-**Install CA into system store (root)**, set the Wi-Fi proxy, restart the app.
+**Install CA as system cert (root)**, set the Wi-Fi proxy, restart the app.
 Uses `adb root` or Magisk `su`; the system store is modified via a non-destructive
 tmpfs overlay (gone on reboot).
 
@@ -222,7 +230,7 @@ and npm dependencies) keep their own licenses — see
 **Mobil analitik SDK trafiğini canlı inceleyen, ücretsiz ve açık kaynak bir
 masaüstü aracı.** Telefonu (veya emülatörü) proxy'ye yönlendirirsin, tüm
 analitik event'leri çözülmüş ve gruplanmış halde anında görürsün: Firebase, GA4,
-Adjust, AppsFlyer, Meta/Facebook, TikTok, Insider, Amplitude — gerisi için de
+Adjust, AppsFlyer, Meta/Facebook, TikTok, Insider, Amplitude, Dataroid — gerisi için de
 ham görünüm. İçinde **mitmproxy** (HTTPS yakalama) ve **adb** (Android) gömülü —
 ekstra kurulum yok. İndir, çalıştır, QR okut.
 
@@ -234,10 +242,12 @@ ekstra kurulum yok. İndir, çalıştır, QR okut.
 [Releases](https://github.com/sametndsenol/Debugger/releases) sayfasından indir:
 - **`...-x64.exe`** — kurulabilir (önerilir, anında açılır)
 - **`...-portable.exe`** — tek dosya (her açılışta %TEMP%'e açıldığı için ilk açılış biraz yavaş)
+- **`...-arm64.dmg`** — macOS, Apple Silicon (Intel Mac için kaynaktan derle)
 
 **Windows uyarısını geçme:** *"Windows protected your PC"* → **More info** →
 **Run anyway**.
-**macOS:** uygulamaya **sağ tık → Aç → Aç** (bir kez yeterli).
+**macOS:** bir kez açmayı dene, sonra *Sistem Ayarları → Gizlilik ve Güvenlik* →
+**Yine de Aç** (bir kez yeterli).
 
 ### Hızlı başlangıç
 1. Uygulamayı aç — QR ve LAN IP'n görünür. Bilgisayar ile telefon **aynı Wi-Fi'de** olmalı.
@@ -245,7 +255,7 @@ ekstra kurulum yok. İndir, çalıştır, QR okut.
 3. Cihazı proxy'ye yönlendir + CA sertifikasına **güven ver**.
 4. **Live debug**'ı aç, uygulamanı kullan — event'ler akmaya başlar.
 
-Wi-Fi değişirse **IP yenile** butonuna bas (telefon eski IP'ye bakıyorsa event kesilir).
+Wi-Fi değişirse **Refresh IP** butonuna bas (telefon eski IP'ye bakıyorsa event kesilir).
 
 ### iOS
 iOS, *tam güven* verildiğinde kullanıcı sertifikasına güvenir (jailbreak
@@ -255,7 +265,7 @@ Genel → Hakkında → Sertifika Güven Ayarları*'ndan aç → Wi-Fi proxy'sin
 
 ### Android emülatör (tek tık)
 *Google APIs* imajlı bir emülatörde (`adb root` çalışmalı): Device setup →
-**Android** → **⚡ Emülatörü tam hazırla**. Proxy + emülatör proxy'si + sistem
+**Android** → **Fully prepare emulator**. Proxy + emülatör proxy'si + sistem
 CA'yı kurar. Sonra test uygulamasını **tamamen kapatıp aç**.
 
 ### Android — neden bazı SDK'lar gelmiyor?

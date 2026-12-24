@@ -31,7 +31,7 @@ function renderConnections(list) {
   if (rows.length === 0) {
     const empty = document.createElement('div');
     empty.style.opacity = '.6';
-    empty.textContent = (list || []).length ? 'Filtreye uyan adres yok' : 'Henüz bağlantı yok — telefonda uygulamayı kullan';
+    empty.textContent = (list || []).length ? 'No hosts match the filter' : 'No connections yet — use the app on your phone';
     box.appendChild(empty);
     return;
   }
@@ -45,13 +45,13 @@ function renderConnections(list) {
     count.textContent = '×' + c.count;
     count.style.opacity = '.6';
     const pill = document.createElement('span');
-    if (c.tlsFailed) { pill.className = 'pill fail'; pill.textContent = 'sabitleme — çözülemiyor'; }
-    else if (c.intercepted) { pill.className = 'pill ok'; pill.textContent = 'yakalanıyor'; }
-    else { pill.className = 'pill idle'; pill.textContent = 'dokunulmuyor'; }
+    if (!c.intercepted) { pill.className = 'pill idle'; pill.textContent = 'passing through'; }
+    else if (c.tlsFailed) { pill.className = 'pill fail'; pill.textContent = 'pinned — cannot decrypt'; }
+    else { pill.className = 'pill ok'; pill.textContent = 'captured'; }
     row.append(host, count, pill);
     if (c.watched || !c.intercepted) {
       const btn = document.createElement('button');
-      btn.textContent = c.watched ? 'Bırak' : 'Yakala';
+      btn.textContent = c.watched ? 'Release' : 'Capture';
       btn.style.cssText = 'padding:3px 10px; font-size:12px;';
       btn.onclick = function () { watchHost(c.host, !c.watched, btn); };
       row.appendChild(btn);
@@ -67,10 +67,10 @@ async function watchHost(host, enabled, btn) {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ host: host, enabled: enabled })
     })).json();
-    if (r.ok === false) { if (typeof showToast === 'function') showToast('Olmadı: ' + (r.error || ''), 'error'); return; }
+    if (r.ok === false) { if (typeof showToast === 'function') showToast('Failed: ' + (r.error || ''), 'error'); return; }
     if (typeof showToast === 'function') showToast(enabled
-      ? host + ' yakalanıyor — uygulamayı kapatıp yeniden aç, istekler Other sekmesinde'
-      : host + ' artık dokunulmadan geçiyor', 'success');
+      ? 'Capturing ' + host + ' — fully close and reopen the app; requests appear under Other / Debug'
+      : host + (document.getElementById('bank-mode') && document.getElementById('bank-mode').checked ? ' now passes through untouched' : ' removed from your capture list'), 'success');
     lastConnections = r.connections; renderConnections(lastConnections);
   } finally { btn.disabled = false; }
 }
@@ -86,11 +86,11 @@ async function toggleBankMode(el) {
     })).json();
     if (r.ok === false) {
       el.checked = !el.checked;
-      if (typeof showToast === 'function') showToast('Banka modu değiştirilemedi: ' + (r.error || ''), 'error');
+      if (typeof showToast === 'function') showToast('Could not change Bank mode: ' + (r.error || ''), 'error');
     } else if (typeof showToast === 'function') {
       showToast(el.checked
-        ? 'Banka modu açık — uygulamayı tamamen kapatıp yeniden aç'
-        : 'Banka modu kapalı — tüm trafik çözülüyor', 'success');
+        ? 'Bank mode on — fully close and reopen the app'
+        : 'Bank mode off — all traffic is decrypted', 'success');
     }
   } catch (e) {
     el.checked = !el.checked;
@@ -110,6 +110,9 @@ async function refreshStatus() {
     if (proxyPill) {
       proxyPill.className = 'pill ' + (d.proxy.running ? 'ok' : 'fail');
       proxyPill.textContent = d.proxy.running ? 'running' : 'stopped';
+      const startBtn = document.getElementById('setup-start'), stopBtn = document.getElementById('setup-stop');
+      if (startBtn) startBtn.style.display = d.proxy.running ? 'none' : '';
+      if (stopBtn) stopBtn.style.display = d.proxy.running ? '' : 'none';
     }
     
     // Show the address the PHONE connects to (LAN IP), not the bind host.
@@ -121,7 +124,7 @@ async function refreshStatus() {
     const bankToggle = document.getElementById('bank-mode');
     if (bankToggle && !bankToggle.dataset.busy) bankToggle.checked = !!d.proxy.analyticsOnly;
     // Keep any proxy-host / lan-ip / setup-url fields on the page in sync so a
-    // Wi-Fi change is reflected after an "IP yenile".
+    // Wi-Fi change is reflected after a "Refresh IP".
     if (d.setup) {
       document.querySelectorAll('[data-conn="proxy-host"]').forEach(function(el){ el.textContent = d.setup.proxyHost; });
       document.querySelectorAll('[data-conn="lan-ip"]').forEach(function(el){ el.textContent = d.setup.lanIp; });
@@ -137,7 +140,7 @@ async function refreshStatus() {
     const fbPill = document.getElementById('pill-firebase');
     if (fbPill) {
       fbPill.className = 'pill ' + (fb.running ? 'ok' : 'idle');
-      fbPill.textContent = fb.running ? (fb.discovery ? 'capturing · keşif modu' : 'capturing · sadece firebase') : 'stopped';
+      fbPill.textContent = fb.running ? (fb.discovery ? 'capturing · discovery mode' : 'capturing · Firebase only') : 'stopped';
     }
     setText('fb-count', String(fb.eventCount || 0));
     if (fb.packageName) setText('fb-package', fb.packageName);
@@ -147,16 +150,16 @@ async function refreshStatus() {
     if (fbStopBtn) fbStopBtn.style.display = fb.running ? 'inline-flex' : 'none';
 
     // Update CA Cert Pill
-    const certPill = document.getElementById('pill-cert');
+    const certPill = document.getElementById('status-cert');
     if (certPill) {
       certPill.className = d.cert.present ? 'pill ok' : 'pill warn';
-      certPill.textContent = d.cert.present ? 'installed (host)' : 'missing';
+      certPill.textContent = d.cert.present ? 'ready' : 'missing';
     }
     
     if (d.cert.fingerprint) setText('cert-fp', d.cert.fingerprint);
     
     // Update ADB devices list & auto proxy section
-    const dl = document.getElementById('devices-list');
+    const dl = document.getElementById('status-devices');
     const adbCard = document.getElementById('adb-auto-card');
     if (dl && Array.isArray(d.devices)) {
       if (d.devices.length === 0) {
@@ -176,6 +179,8 @@ async function refreshStatus() {
         
         if (adbCard) adbCard.style.display = 'block';
       }
+      const topList = document.getElementById('devices-list'); // step 1 of the Android page
+      if (topList) topList.innerHTML = dl.innerHTML;
       populateDeviceSelect(d.devices);
       // Auto-load installed packages once a usable device is connected, so the
       // package picker fills without a manual click.
@@ -198,7 +203,7 @@ function populateDeviceSelect(devices) {
   const usable = devices.filter(function (d) { return d.state === 'device'; });
   const prev = sel.value;
   if (usable.length === 0) {
-    sel.innerHTML = '<option value="">— cihaz yok —</option>';
+    sel.innerHTML = '<option value="">— no device —</option>';
     return;
   }
   sel.innerHTML = usable.map(function (d) {
@@ -227,29 +232,29 @@ function onPackagePick() {
 
 async function scanLogcat() {
   const out = document.getElementById('logcat-scan-result');
-  if (out) out.textContent = 'Taranıyor…';
+  if (out) out.textContent = 'Scanning…';
   try {
     const serial = selectedSerial();
     const url = '/api/android/logcat-scan' + (serial ? ('?serial=' + encodeURIComponent(serial)) : '');
     const r = await fetch(url, { cache: 'no-store' });
     const d = await r.json();
-    if (!d.ok) { if (out) out.textContent = 'Hata: ' + (d.error || ''); return; }
-    let txt = 'Son ~4000 logcat satırında:\\n'
+    if (!d.ok) { if (out) out.textContent = 'Error: ' + (d.error || ''); return; }
+    let txt = 'In the last ~4000 logcat lines:\\n'
       + '  Firebase (FA): ' + d.firebase + '\\n'
       + '  Adjust: ' + d.adjust + '\\n'
       + '  AppsFlyer: ' + d.appsflyer + '\\n';
     if (d.adjust === 0 && d.appsflyer === 0) {
-      txt += '\\n→ Adjust/AppsFlyer logu YOK. Bu uygulamanın SDK\\'sı verbose loglamıyor (Firebase gibi global açma yok). Yakalanamaz.';
+      txt += '\\n→ No Adjust/AppsFlyer logs. This app\\'s SDK does not log verbosely (there is no global switch like Firebase has), so it can\\'t be captured this way.';
     } else {
-      if ((d.adjustSamples || []).length) txt += '\\nAdjust örnekleri:\\n' + d.adjustSamples.join('\\n');
-      if ((d.appsflyerSamples || []).length) txt += '\\nAppsFlyer örnekleri:\\n' + d.appsflyerSamples.join('\\n');
-      txt += '\\n\\n(Bu örnekleri bana yapıştır → parser yazayım.)';
+      if ((d.adjustSamples || []).length) txt += '\\nAdjust samples:\\n' + d.adjustSamples.join('\\n');
+      if ((d.appsflyerSamples || []).length) txt += '\\nAppsFlyer samples:\\n' + d.appsflyerSamples.join('\\n');
+      txt += '\\n\\n(Share these samples with the developer to add a parser.)';
     }
     if (out) out.textContent = txt;
-  } catch (e) { if (out) out.textContent = 'İstek başarısız: ' + e; }
+  } catch (e) { if (out) out.textContent = 'Request failed: ' + e; }
 }
 
-// Persist the "Keşif modu" checkbox across navigation (the page reloads when
+// Persist the "Discovery mode" checkbox across navigation (the page reloads when
 // you visit /live and come back, which would otherwise reset it). Also: if
 // capture is already running, toggling restarts it in the new mode so the
 // change actually takes effect instead of silently doing nothing.
@@ -265,9 +270,9 @@ async function scanLogcat() {
       if (d.firebaseLogcat && d.firebaseLogcat.running) {
         await fetch('/api/android/firebase/stop', { method: 'POST' });
         await startFirebaseCapture();
-        showToast(cb.checked ? 'Keşif modu açıldı — yakalama yeniden başladı' : 'Keşif modu kapandı — yakalama yeniden başladı', 'success');
+        showToast(cb.checked ? 'Discovery mode on — capture restarted' : 'Discovery mode off — capture restarted', 'success');
       } else {
-        showToast(cb.checked ? 'Keşif modu seçildi (başlatınca etkin olur)' : 'Keşif modu kapatıldı', 'success');
+        showToast(cb.checked ? 'Discovery mode selected (applies when you start capture)' : 'Discovery mode off', 'success');
       }
     } catch (e) { /* ignore */ }
   });
@@ -288,8 +293,8 @@ async function testConnection() {
     const r = await fetch('/api/test-connection', { method: 'POST' });
     const d = await r.json();
     out.innerHTML = '<div class="pill ' + (d.ready ? 'ok' : 'warn') + '" style="margin-bottom:12px; font-size:12px;">' + 
-      (d.ready ? '✓ Device is Ready' : '⚠️ ' + d.missing.length + ' check(s) pending') + '</div>' +
-      '<ul style="margin:0; padding-left:16px; font-size:13px; color:#cbd5e1; list-style:none;">' + 
+      (d.ready ? '✓ Device is Ready' : '' + d.missing.length + ' check(s) pending') + '</div>' +
+      '<ul style="margin:0; padding-left:16px; font-size:13px; color:#d4d4d8; list-style:none;">' + 
         d.checks.map(c => '<li style="margin-bottom:6px; display:flex; align-items:center; gap:8px;">' + 
           '<span class="pill ' + (c.status === 'pass' ? 'ok' : 'fail') + '" style="font-size:9px; padding:2px 6px; width:45px; justify-content:center;">' + c.status + '</span> ' + 
           '<span>' + c.label + (c.detail ? ' — <em style="color:var(--text-muted); font-size:12px;">' + c.detail + '</em>' : '') + '</span>' + 
@@ -364,11 +369,11 @@ async function runAutoAdbProxy() {
       btn.style.background = '#10b981';
     } else {
       showToast('Error configuring proxy: ' + d.error, 'error');
-      btn.innerHTML = 'Auto-configure Proxy';
+      btn.innerHTML = 'Set emulator proxy';
     }
   } catch (e) {
     showToast('Failed to connect to device', 'error');
-    btn.innerHTML = 'Auto-configure Proxy';
+    btn.innerHTML = 'Set emulator proxy';
   } finally {
     btn.disabled = false;
   }
@@ -380,9 +385,9 @@ async function startFirebaseCapture() {
   const input = document.getElementById('fb-package-input');
   if (!btn) return;
   const packageName = input ? input.value.trim() : '';
-  if (!packageName) { showToast('Önce uygulamanın paket adını gir', 'error'); return; }
+  if (!packageName) { showToast('Enter the app package name first', 'error'); return; }
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Başlatılıyor...';
+  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Starting…';
   try {
     const r = await fetch('/api/android/firebase/start', {
       method: 'POST',
@@ -395,15 +400,15 @@ async function startFirebaseCapture() {
     });
     const d = await r.json();
     if (d.ok) {
-      showToast('Firebase yakalama başladı: ' + (d.serial || '') + ' · ' + packageName, 'success');
+      showToast('Firebase capture started: ' + (d.serial || '') + ' · ' + packageName, 'success');
     } else {
-      showToast('Başlatılamadı: ' + (d.error || 'bilinmeyen hata'), 'error');
+      showToast('Could not start: ' + (d.error || 'unknown error'), 'error');
     }
   } catch (e) {
-    showToast('İstek başarısız: ' + e, 'error');
+    showToast('Request failed: ' + e, 'error');
   } finally {
     btn.disabled = false;
-    btn.innerHTML = 'Firebase yakalamayı başlat';
+    btn.innerHTML = 'Start Firebase capture';
     refreshStatus();
   }
 }
@@ -413,9 +418,9 @@ async function stopFirebaseCapture() {
   if (btn) { btn.disabled = true; }
   try {
     await fetch('/api/android/firebase/stop', { method: 'POST' });
-    showToast('Firebase yakalama durduruldu', 'success');
+    showToast('Firebase capture stopped', 'success');
   } catch (e) {
-    showToast('Durdurulamadı: ' + e, 'error');
+    showToast('Could not stop: ' + e, 'error');
   } finally {
     if (btn) btn.disabled = false;
     refreshStatus();
@@ -430,11 +435,11 @@ async function startPairing() {
   const statusBox = document.getElementById('pair-status');
   if (!btn) return;
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>QR hazırlanıyor...';
+  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Preparing QR…';
   try {
     const r = await fetch('/api/android/pair/start', { method: 'POST' });
     const d = await r.json();
-    if (!d.ok) { showToast('Eşleştirme başlatılamadı: ' + (d.error || ''), 'error'); return; }
+    if (!d.ok) { showToast('Could not start pairing: ' + (d.error || ''), 'error'); return; }
     if (qrBox) {
       qrBox.style.display = 'block';
       // Use the PNG data-URL in an <img> with explicit size — reliably renders
@@ -442,14 +447,14 @@ async function startPairing() {
       const src = d.qrDataUrl || '';
       qrBox.innerHTML = '<img alt="pairing QR" src="' + src + '" style="width:220px; height:220px; display:block; background:#fff; padding:10px; border-radius:8px;" />';
     }
-    if (statusBox) statusBox.textContent = d.message || 'QR\\'ı telefonla okut.';
+    if (statusBox) statusBox.textContent = d.message || 'Scan the QR code with your phone.';
     if (pairPoll) clearInterval(pairPoll);
     pairPoll = setInterval(pollPairing, 1500);
   } catch (e) {
-    showToast('İstek başarısız: ' + e, 'error');
+    showToast('Request failed: ' + e, 'error');
   } finally {
     btn.disabled = false;
-    btn.innerHTML = 'QR ile eşleştir';
+    btn.innerHTML = 'Pair with QR';
   }
 }
 
@@ -463,32 +468,32 @@ async function pollPairing() {
     if (d.state === 'connected') {
       if (pairPoll) { clearInterval(pairPoll); pairPoll = null; }
       if (qrBox) qrBox.style.display = 'none';
-      showToast('Cihaz bağlandı' + (d.serial ? (': ' + d.serial) : ''), 'success');
+      showToast('Device connected' + (d.serial ? (': ' + d.serial) : ''), 'success');
       refreshStatus();
     } else if (d.state === 'failed') {
       if (pairPoll) { clearInterval(pairPoll); pairPoll = null; }
-      showToast('Eşleştirme başarısız: ' + (d.message || ''), 'error');
+      showToast('Pairing failed: ' + (d.message || ''), 'error');
     }
   } catch (e) { /* transient */ }
 }
 
 function stateLabel(s) {
-  return ({ idle: 'Hazır', waiting_scan: 'QR bekleniyor', pairing: 'Eşleştiriliyor', connecting: 'Bağlanılıyor', connected: 'Bağlandı', failed: 'Başarısız' })[s] || s;
+  return ({ idle: 'Ready', waiting_scan: 'Waiting for scan', pairing: 'Pairing', connecting: 'Connecting', connected: 'Connected', failed: 'Failed' })[s] || s;
 }
 
 async function manualConnect() {
   const input = document.getElementById('manual-connect-input');
   const hostPort = input ? input.value.trim() : '';
-  if (!hostPort) { showToast('IP:port gir (örn. 192.168.1.50:37015)', 'error'); return; }
+  if (!hostPort) { showToast('Enter IP:port (e.g. 192.168.1.50:37015)', 'error'); return; }
   try {
     const r = await fetch('/api/android/connect', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ hostPort })
     });
     const d = await r.json();
-    if (d.ok) { showToast('Bağlandı: ' + hostPort, 'success'); loadPackages(); }
-    else showToast('Bağlanamadı: ' + (d.error || d.output || ''), 'error');
-  } catch (e) { showToast('İstek başarısız: ' + e, 'error'); }
+    if (d.ok) { showToast('Connected: ' + hostPort, 'success'); loadPackages(); }
+    else showToast('Could not connect: ' + (d.error || d.output || ''), 'error');
+  } catch (e) { showToast('Request failed: ' + e, 'error'); }
   finally { refreshStatus(); }
 }
 
@@ -502,8 +507,8 @@ async function installSystemCert() {
   const out = document.getElementById('install-cert-result');
   if (!btn) return;
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Kuruluyor...';
-  if (out) { out.style.display = 'block'; out.textContent = 'Cihaza push ediliyor, root isteniyor…'; }
+  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Installing…';
+  if (out) { out.style.display = 'block'; out.textContent = 'Pushing to the device, requesting root…'; }
   try {
     const r = await fetch('/api/android/install-cert', {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -511,29 +516,29 @@ async function installSystemCert() {
     });
     const d = await r.json();
     if (d.ok) {
-      showToast('CA sistem sertifikası olarak kuruldu ✓', 'success');
+      showToast('CA installed as a system certificate ✓', 'success');
     } else {
-      showToast('Kurulamadı: ' + (d.error || 'root alınamadı'), 'error');
+      showToast('Install failed: ' + (d.error || 'could not get root'), 'error');
     }
     if (out) {
-      let txt = (d.ok ? '✓ BAŞARILI' : '✗ BAŞARISIZ') + '\\n';
-      if (d.androidRelease) txt += 'Android sürümü: ' + d.androidRelease + '\\n';
-      if (d.method) txt += 'Yöntem: ' + d.method + '\\n';
-      if (d.hash) txt += 'Sertifika dosyası: ' + d.hash + '.0\\n';
+      let txt = (d.ok ? '✓ SUCCESS' : '✗ FAILED') + '\\n';
+      if (d.androidRelease) txt += 'Android version: ' + d.androidRelease + '\\n';
+      if (d.method) txt += 'Method: ' + d.method + '\\n';
+      if (d.hash) txt += 'Certificate file: ' + d.hash + '.0\\n';
       txt += '\\n' + (d.output || d.error || '');
       if (d.ok) {
-        txt += '\\n\\n→ Uygulamayı TAMAMEN kapatıp yeniden aç (arka plandan da çıkar). ' +
-               'Proxy\\'yi ayarlamayı unutma. Android 14+ ise sistem store APEX\\'e taşındı; ' +
-               'çalışmazsa Magisk cert modülü gerekebilir.';
+        txt += '\\n\\n→ FULLY close and reopen the app (swipe it away from recents too). ' +
+               'Don\\'t forget to set the proxy. On Android 14+ the system store moved to APEX; ' +
+               'if it doesn\\'t work you may need a Magisk cert module.';
       }
       out.textContent = txt;
     }
   } catch (e) {
-    showToast('İstek başarısız: ' + e, 'error');
-    if (out) out.textContent = 'İstek başarısız: ' + e;
+    showToast('Request failed: ' + e, 'error');
+    if (out) out.textContent = 'Request failed: ' + e;
   } finally {
     btn.disabled = false;
-    btn.innerHTML = 'CA\\'yı sisteme kur (root)';
+    btn.innerHTML = 'Install CA as system cert (root)';
     refreshStatus();
   }
 }
@@ -548,34 +553,34 @@ async function prepareEmulator() {
   if (!btn) return;
   btn.disabled = true;
   const orig = btn.innerHTML;
-  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Hazırlanıyor...';
+  btn.innerHTML = '<span class="spinner" style="border-width:2px; width:12px; height:12px; margin-right:6px;"></span>Preparing…';
   if (out) { out.style.display = 'block'; out.textContent = ''; }
   const log = function (line) { if (out) out.textContent += line + '\\n'; };
   try {
     // 1. Proxy
-    log('1/3 Proxy başlatılıyor…');
+    log('1/3 Starting proxy…');
     try {
       const pr = await (await fetch('/api/proxy/start', { method: 'POST' })).json();
-      log(pr.ok === false ? ('   ⚠ ' + (pr.error || 'başlatılamadı')) : ('   ✓ proxy ' + (pr.host || '') + ':' + (pr.port || '')));
+      log(pr.ok === false ? ('   ⚠ ' + (pr.error || 'could not start')) : ('   ✓ proxy ' + (pr.host || '') + ':' + (pr.port || '')));
     } catch (e) { log('   ⚠ ' + e); }
     // 2. Emulator proxy
-    log('2/3 Emülatör proxy ayarı (10.0.2.2)…');
+    log('2/3 Setting emulator proxy (10.0.2.2)…');
     try {
       const sp = await (await fetch('/api/adb/set-proxy', { method: 'POST' })).json();
-      log(sp.ok ? ('   ✓ ' + (sp.serial || '')) : ('   ⚠ ' + (sp.error || 'ayarlanamadı')));
+      log(sp.ok ? ('   ✓ ' + (sp.serial || '')) : ('   ⚠ ' + (sp.error || 'could not set')));
     } catch (e) { log('   ⚠ ' + e); }
     // 3. System CA
-    log('3/3 Sistem CA sertifikası kuruluyor…');
+    log('3/3 Installing system CA certificate…');
     try {
       const ci = await (await fetch('/api/android/install-cert', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ serial: selectedSerial() })
       })).json();
-      if (ci.ok) log('   ✓ kuruldu (' + (ci.method || '') + ', Android ' + (ci.androidRelease || '?') + ')');
-      else log('   ⚠ ' + (ci.error || 'root alınamadı') + '\\n' + (ci.output || ''));
-      log('\\n→ Şimdi test ettiğin uygulamayı TAMAMEN kapatıp yeniden aç. ' +
-          'Live debug\\'de Adjust / AppsFlyer / Facebook sekmelerine bak.');
-      showToast(ci.ok ? 'Emülatör hazır — uygulamayı yeniden başlat' : 'CA kurulamadı, çıktıya bak', ci.ok ? 'success' : 'error');
+      if (ci.ok) log('   ✓ installed (' + (ci.method || '') + ', Android ' + (ci.androidRelease || '?') + ')');
+      else log('   ⚠ ' + (ci.error || 'could not get root') + '\\n' + (ci.output || ''));
+      log('\\n→ Now FULLY close and reopen the app you are testing. ' +
+          'Then check the Adjust / AppsFlyer / Facebook tabs in Live debug.');
+      showToast(ci.ok ? 'Emulator ready — restart the app' : 'CA install failed, see the output', ci.ok ? 'success' : 'error');
     } catch (e) { log('   ⚠ ' + e); }
   } finally {
     btn.disabled = false;
@@ -593,23 +598,23 @@ async function loadPackages(silent) {
     const url = '/api/android/packages' + (serial ? ('?serial=' + encodeURIComponent(serial)) : '');
     const r = await fetch(url, { cache: 'no-store' });
     const d = await r.json();
-    if (!d.ok) { if (!silent) showToast('Uygulamalar alınamadı: ' + (d.error || ''), 'error'); return; }
+    if (!d.ok) { if (!silent) showToast('Could not list apps: ' + (d.error || ''), 'error'); return; }
     const pkgs = d.packages || [];
     if (dl) dl.innerHTML = pkgs.map(function (p) { return '<option value="' + p + '"></option>'; }).join('');
     if (sel) {
       const cur = document.getElementById('fb-package-input');
-      sel.innerHTML = '<option value="">— uygulama seç (' + pkgs.length + ') —</option>' +
+      sel.innerHTML = '<option value="">— pick an app (' + pkgs.length + ') —</option>' +
         pkgs.map(function (p) { return '<option value="' + p + '"' + ((cur && cur.value === p) ? ' selected' : '') + '>' + p + '</option>'; }).join('');
     }
     packagesLoadedFor = d.serial || 'x';
-    if (!silent) showToast(pkgs.length + ' uygulama listelendi', 'success');
-  } catch (e) { if (!silent) showToast('İstek başarısız: ' + e, 'error'); }
+    if (!silent) showToast(pkgs.length + ' apps listed', 'success');
+  } catch (e) { if (!silent) showToast('Request failed: ' + e, 'error'); }
 }
 `;
 
 const SETUP_STYLES = `
   .platform-card {
-    background: #18181b;
+    background: #17181b;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     padding: 24px;
@@ -664,16 +669,6 @@ const SETUP_STYLES = `
     to { transform: rotate(360deg); }
   }
 
-  .status-indicator {
-    width: 8px;
-    height: 8px;
-    border-radius: 999px;
-    background: #ef4444;
-    display: inline-block;
-  }
-  .status-indicator.active {
-    background: #10b981;
-  }
 
   /* Dynamic emulator action card inside the stepper (not a checklist step). */
   .step-node.adb-card {
@@ -691,16 +686,16 @@ export async function renderPicker(ctx: SetupContext): Promise<string> {
     <div class="grid2" style="margin-bottom: 24px;">
       <a href="/setup/android" style="text-decoration:none;">
         <div class="platform-card">
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" stroke-width="2" stroke-linecap="round"><path d="M3 18a9 9 0 0 1 18 0z"></path><path d="M7.5 9.8L5.5 6.5M16.5 9.8l2-3.3"></path><path d="M8.5 14.5h.01M15.5 14.5h.01" stroke-width="2.5"></path></svg>
           <div class="platform-title">Android Setup</div>
-          <div class="platform-desc">3 adım: aynı Wi-Fi + proxy, CA sertifikasını kur, bağlantıyı test et.</div>
+          <div class="platform-desc">3 steps: pair the device, choose the app, watch Firebase/GA4 events. Rooted devices and emulators can capture every SDK.</div>
         </div>
       </a>
       <a href="/setup/ios" style="text-decoration:none;">
         <div class="platform-card">
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M12 2a10 10 0 0 1 10 10c0 5.523-4.477 10-10 10S2 17.523 2 12c0-2.4 1.35-4.4 2.5-5.5"></path><path d="M12 6V2M16.5 7.5L19.5 4.5M7.5 7.5L4.5 4.5"></path></svg>
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"></rect><path d="M10.5 5h3M10 19h4"></path></svg>
           <div class="platform-title">iOS Setup</div>
-          <div class="platform-desc">Profili kur, sertifikaya tam güven ver, Wi-Fi proxy'sini elle ayarla.</div>
+          <div class="platform-desc">Install the profile, enable full trust for the certificate, set the Wi-Fi proxy manually.</div>
         </div>
       </a>
     </div>
@@ -708,19 +703,18 @@ export async function renderPicker(ctx: SetupContext): Promise<string> {
     <div class="grid2">
       <div class="card">
         <h2>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22 6 12 13 2 6"></polyline></svg>
-          Phone QR Onboarding
+          Open on your phone
         </h2>
-        <p style="color:var(--text-muted); font-size:13px; margin-bottom:20px; line-height:1.6;">Scan this QR with your mobile camera to load instructions and cert installation flows directly on the phone. Make sure both computer and phone are on the same Wi-Fi network.</p>
+        <p style="color:var(--text-muted); font-size:13px; margin-bottom:20px; line-height:1.6;">Scan this QR code with your phone camera to open the setup steps on the phone. The computer and the phone must be on the same Wi-Fi network.</p>
         <div style="display:flex; justify-content:center; margin-bottom:14px;">
           <div class="qr-container">${qr.svg}</div>
         </div>
         <div style="text-align:center;">
           <div class="copy">${escape(ctx.setupUrl)}</div>
           <div style="margin-top:12px;">
-            <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:6px 12px; font-size:12px;" title="Wi-Fi değiştiyse IP'yi yenile">
+            <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:6px 12px; font-size:12px;" title="Refresh the IP if your Wi-Fi changed">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-              IP yenile (Wi-Fi değiştiysen)
+              Refresh IP (if Wi-Fi changed)
             </button>
           </div>
         </div>
@@ -728,7 +722,6 @@ export async function renderPicker(ctx: SetupContext): Promise<string> {
 
       <div class="card">
         <h2>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
           Live Status
         </h2>
         ${renderStatusBlock()}
@@ -745,107 +738,105 @@ export async function renderAndroidPage(ctx: SetupContext): Promise<string> {
     <style>${SETUP_STYLES}</style>
 
     <div class="card" style="padding-bottom:16px;">
-      <h2 style="margin-bottom:6px;">Android — Firebase / GA4 yakalama</h2>
-      <p style="color:var(--text-muted); font-size:12px; margin-bottom:16px;">Proxy ve sertifika <strong>gerekmez</strong>. adb ile cihaza bağlanıp Firebase'in kendi debug loglarını okuruz — her Android sürümünde, Play Store'daki release uygulamalarda dahi çalışır. (Sadece Firebase/GA4; diğer vendor'lar release app'lerde bu yolla yakalanamaz.)</p>
+      <h2 style="margin-bottom:6px;">Android — Firebase / GA4 capture</h2>
+      <p style="color:var(--text-muted); font-size:12px; margin-bottom:16px;"><strong>No proxy or certificate needed.</strong> We connect to the device over adb and read Firebase's own debug logs — works on every Android version, even with release builds from the Play Store. (Firebase/GA4 only; other vendors can't be captured this way in release builds.)</p>
       <div class="progress-track"><div class="progress-bar" id="stepper-progress"></div></div>
 
       <div class="stepper">
         <div class="step-node">
           <div class="step-dot"><svg viewBox="0 0 24 24" fill="none" stroke-width="4"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
-          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">1 · Cihazı QR ile eşleştir (kablosuz)</h3>
-          <p style="color:var(--text-muted); font-size:13px; margin:0 0 12px; line-height:1.5;">Telefonda <strong>Geliştirici Seçenekleri → Kablosuz hata ayıklama → QR kod ile cihaz eşleştir</strong>'i aç. Aşağıdaki butona bas, ekrandaki QR'ı telefonla okut — gerisini biz hallederiz (eşleştirme + bağlantı). USB de kullanabilirsin.</p>
+          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">1 · Pair the device with a QR code (wireless)</h3>
+          <p style="color:var(--text-muted); font-size:13px; margin:0 0 12px; line-height:1.5;">On the phone open <strong>Developer options → Wireless debugging → Pair device with QR code</strong>. Press the button below and scan the QR code with the phone — pairing and connecting happen automatically. USB works too.</p>
           <div style="display:flex; flex-wrap:wrap; gap:20px; align-items:flex-start;">
             <div>
-              <button id="pair-start-btn" onclick="startPairing()">QR ile eşleştir</button>
+              <button id="pair-start-btn" onclick="startPairing()">Pair with QR</button>
               <div id="pair-qr" style="margin-top:12px; display:none;"></div>
               <div id="pair-status" style="margin-top:10px; font-size:12px; color:var(--text-muted);"></div>
               <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
                 <input id="manual-connect-input" type="text" placeholder="192.168.1.50:37015"
-                  style="background:#0b0b0e; border:1px solid var(--border-color); color:#f3f4f6; padding:7px 10px; border-radius:6px; font-size:12px; font-family:monospace; width:170px;" />
-                <button class="btn" onclick="manualConnect()" style="font-size:12px;">Elle bağlan</button>
+                  style="background:#0e0f11; border:1px solid var(--border-color); color:#f3f4f6; padding:7px 10px; border-radius:6px; font-size:12px; font-family:monospace; width:170px;" />
+                <button class="btn secondary" onclick="manualConnect()" style="font-size:12px;">Connect manually</button>
               </div>
-              <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Otomatik bağlanmazsa: telefonda <strong>Kablosuz hata ayıklama</strong> ekranındaki <strong>IP adresi ve Bağlantı Noktası</strong>'nı buraya gir.</div>
+              <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">If it doesn't connect automatically, enter the <strong>IP address &amp; Port</strong> shown on the phone's <strong>Wireless debugging</strong> screen.</div>
             </div>
             <div style="flex:1; min-width:240px;">
-              <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">Bağlı cihazlar:</div>
-              <ul id="devices-list" style="list-style:none; padding:0; margin:0;"><li class="pill idle" style="font-size:11px;">kontrol ediliyor…</li></ul>
+              <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">Connected devices:</div>
+              <ul id="devices-list" style="list-style:none; padding:0; margin:0;"><li class="pill idle" style="font-size:11px;">checking…</li></ul>
             </div>
           </div>
         </div>
 
         <div class="step-node">
           <div class="step-dot"><svg viewBox="0 0 24 24" fill="none" stroke-width="4"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
-          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">2 · Uygulamanın paket adını gir ve yakalamayı başlat</h3>
-          <p style="color:var(--text-muted); font-size:13px; margin:0 0 12px; line-height:1.5;">Test edeceğin uygulamanın paket adını yaz (örn. <code>com.sirket.uygulama</code>). Başlat'a basınca Firebase debug modu açılır ve event'ler aşağıda canlı akar.</p>
+          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">2 · Enter the app's package name and start capturing</h3>
+          <p style="color:var(--text-muted); font-size:13px; margin:0 0 12px; line-height:1.5;">Type the package name of the app you're testing (e.g. <code>com.company.app</code>). Press Start to enable Firebase debug mode; events appear in Live debug in real time.</p>
           <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:8px;">
-            <label style="font-size:12px; color:var(--text-muted);">Cihaz</label>
-            <select id="device-select" onchange="loadPackages()" style="background:#0b0b0e; border:1px solid var(--border-color); color:#f3f4f6; padding:8px 10px; border-radius:6px; font-size:12px; font-family:monospace; min-width:200px;">
-              <option value="">— cihaz yok —</option>
+            <label style="font-size:12px; color:var(--text-muted);">Device</label>
+            <select id="device-select" onchange="loadPackages()" style="background:#0e0f11; border:1px solid var(--border-color); color:#f3f4f6; padding:8px 10px; border-radius:6px; font-size:12px; font-family:monospace; min-width:200px;">
+              <option value="">— no device —</option>
             </select>
-            <label style="font-size:12px; color:var(--text-muted);">Uygulama</label>
-            <select id="fb-package-select" onchange="onPackagePick()" style="background:#0b0b0e; border:1px solid var(--border-color); color:#f3f4f6; padding:8px 10px; border-radius:6px; font-size:12px; font-family:monospace; min-width:240px; flex:1;">
-              <option value="">— önce cihaz bağla / Listele'ye bas —</option>
+            <label style="font-size:12px; color:var(--text-muted);">App</label>
+            <select id="fb-package-select" onchange="onPackagePick()" style="background:#0e0f11; border:1px solid var(--border-color); color:#f3f4f6; padding:8px 10px; border-radius:6px; font-size:12px; font-family:monospace; min-width:240px; flex:1;">
+              <option value="">— connect a device / press List / Refresh first —</option>
             </select>
-            <button class="btn" onclick="loadPackages()" style="font-size:12px;">Listele / Yenile</button>
+            <button class="btn secondary" onclick="loadPackages()" style="font-size:12px;">List / Refresh</button>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:8px;">
-            <input id="fb-package-input" list="fb-package-list" type="text" placeholder="com.sirket.uygulama (veya yukarıdan seç)" value="${escape(pkg)}"
-              style="flex:1; min-width:260px; background:#0b0b0e; border:1px solid var(--border-color); color:#f3f4f6; padding:9px 12px; border-radius:6px; font-size:13px; font-family:monospace;" />
+            <input id="fb-package-input" list="fb-package-list" type="text" placeholder="com.company.app (or pick above)" value="${escape(pkg)}"
+              style="flex:1; min-width:260px; background:#0e0f11; border:1px solid var(--border-color); color:#f3f4f6; padding:9px 12px; border-radius:6px; font-size:13px; font-family:monospace;" />
             <datalist id="fb-package-list"></datalist>
-            <button id="fb-start-btn" onclick="startFirebaseCapture()">Firebase yakalamayı başlat</button>
-            <button id="fb-stop-btn" class="btn" onclick="stopFirebaseCapture()" style="display:none; background:#7f1d1d;">Durdur</button>
+            <button id="fb-start-btn" onclick="startFirebaseCapture()">Start Firebase capture</button>
+            <button id="fb-stop-btn" class="btn" onclick="stopFirebaseCapture()" style="display:none; background:#7f1d1d;">Stop</button>
           </div>
           <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--text-muted); margin-bottom:8px; cursor:pointer;">
             <input type="checkbox" id="fb-discovery" />
-            <span><strong>Keşif modu</strong> — tüm logcat'i tarar (Firebase yapısal + Adjust/AppsFlyer ham olarak "Other"da). Adjust loglarını bulmak için. Daha gürültülü.</span>
+            <span><strong>Discovery mode</strong> — scans all of logcat (Firebase parsed, Adjust/AppsFlyer raw under "Other / Debug"). Useful for finding Adjust logs. Noisier.</span>
           </label>
           <div style="margin-bottom:6px;">
-            <button class="btn" onclick="scanLogcat()" style="font-size:12px;">Logcat tara (Adjust/AppsFlyer var mı?)</button>
+            <button class="btn secondary" onclick="scanLogcat()" style="font-size:12px;">Scan logcat (any Adjust/AppsFlyer?)</button>
             <div id="logcat-scan-result" style="font-size:12px; color:var(--text-muted); margin-top:8px; white-space:pre-wrap; font-family:monospace;"></div>
           </div>
           <div class="kv" style="margin-top:8px;">
-            <div>Durum</div><div><span class="pill idle" id="pill-firebase">stopped</span> <code id="fb-package">${escape(pkg || "—")}</code></div>
-            <div>Yakalanan event</div><div><code id="fb-count">0</code></div>
+            <div>Status</div><div><span class="pill idle" id="pill-firebase">stopped</span> <code id="fb-package">${escape(pkg || "—")}</code></div>
+            <div>Captured events</div><div><code id="fb-count">0</code></div>
           </div>
         </div>
 
         <div class="step-node">
           <div class="step-dot"><svg viewBox="0 0 24 24" fill="none" stroke-width="4"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
-          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">3 · Uygulamayı kullan ve event'leri gör</h3>
-          <p style="color:var(--text-muted); font-size:13px; margin:0 0 4px; line-height:1.5;">Telefonda uygulamayı aç, birkaç ekran gezin. Event'ler aşağıdaki sayaçta artmalı; detay için <a href="/live">Live debug</a>'a bak (Firebase sekmesi).</p>
+          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">3 · Use the app and watch the events</h3>
+          <p style="color:var(--text-muted); font-size:13px; margin:0 0 4px; line-height:1.5;">Open the app on the phone and browse a few screens. The counter above should go up; see <a href="/live">Live debug</a> (Analytics tab) for details.</p>
         </div>
       </div>
     </div>
 
     <div class="card">
       <h2>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-        Rootlu cihaz — tüm SDK'ları proxy ile yakala
+        Rooted device — capture every SDK through the proxy
       </h2>
       <p style="color:var(--text-muted); font-size:13px; line-height:1.6; margin:0 0 12px;">
-        Yukarıdaki Firebase yöntemi sadece Firebase/GA4'ü logcat'ten okur. <strong>Adjust, AppsFlyer, Facebook</strong> vb. için proxy şart — ama Android 7+ uygulamaları <strong>kullanıcı</strong> sertifikasına güvenmez, o yüzden HTTP Toolkit'te gelip burada gelmiyordu. Cihazın rootluysa CA'mızı <strong>sistem</strong> sertifikası olarak kurarsak (HTTP Toolkit'in yaptığı gibi) tüm SDK HTTPS'i çözülür.
+        The Firebase method above only reads Firebase/GA4 from logcat. <strong>Adjust, AppsFlyer, Facebook</strong> and others need the proxy — but apps on Android 7+ don't trust <strong>user</strong> certificates. If the device is rooted, installing our CA as a <strong>system</strong> certificate lets us decrypt HTTPS from every SDK.
       </p>
-      <ol style="color:#cbd5e1; font-size:13px; padding-left:18px; line-height:1.7; margin:0 0 14px;">
-        <li>Cihazı yukarıdan bağla (USB / kablosuz), rootlu olmalı.</li>
-        <li><strong>CA'yı sisteme kur</strong>'a bas (adb root veya Magisk su kullanır).</li>
-        <li>Proxy'yi ayarla: emülatörde otomatik, fiziksel cihazda Wi-Fi proxy <code>${escape(ctx.proxyHost)}:${escape(String(ctx.proxyPort))}</code>.</li>
-        <li>Uygulamayı tamamen kapatıp aç → <a href="/live">Live debug</a>'da Adjust/AppsFlyer sekmelerine bak.</li>
+      <ol style="color:#d4d4d8; font-size:13px; padding-left:18px; line-height:1.7; margin:0 0 14px;">
+        <li>Connect the device above (USB / wireless); it must be rooted.</li>
+        <li>Press <strong>Install CA as system cert</strong> (uses adb root or Magisk su).</li>
+        <li>Set the proxy: automatic on the emulator; on a physical device set the Wi-Fi proxy to <code>${escape(ctx.proxyHost)}:${escape(String(ctx.proxyPort))}</code>.</li>
+        <li>Fully close and reopen the app → check the Adjust/AppsFlyer tabs in <a href="/live">Live debug</a>.</li>
       </ol>
       <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
-        <button id="prep-emu-btn" onclick="prepareEmulator()">⚡ Emülatörü tam hazırla (proxy + sistem CA)</button>
+        <button id="prep-emu-btn" onclick="prepareEmulator()">Fully prepare emulator (proxy + system CA)</button>
       </div>
-      <div style="font-size:11px; color:var(--text-muted); margin:8px 0 4px;">Tek tık: proxy başlat + emülatör proxy'si + sistem CA. Emülatör (userdebug) için en pratiği bu. Fiziksel rootlu cihazda ayrı ayrı da yapabilirsin:</div>
+      <div style="font-size:11px; color:var(--text-muted); margin:8px 0 4px;">One click: start proxy + emulator proxy + system CA. Easiest for a userdebug emulator. On a rooted physical device you can run the steps separately:</div>
       <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
-        <button class="btn secondary" id="install-cert-btn" onclick="installSystemCert()" style="font-size:12px;">CA'yı sisteme kur (root)</button>
-        <button class="btn secondary" onclick="runAutoAdbProxy()" style="font-size:12px;">Emülatör proxy'sini ayarla</button>
-        <a class="btn secondary" href="${escape(ctx.caCertUrl)}" download style="font-size:12px; padding:8px 12px;">CA .cer indir</a>
+        <button class="btn secondary" id="install-cert-btn" onclick="installSystemCert()" style="font-size:12px;">Install CA as system cert (root)</button>
+        <button class="btn secondary" id="auto-adb-btn" onclick="runAutoAdbProxy()" style="font-size:12px;">Set emulator proxy</button>
+        <a class="btn secondary" href="${escape(ctx.caCertUrl)}" download style="font-size:12px; padding:8px 12px;">Download CA .cer</a>
       </div>
       <div id="install-cert-result" style="display:none; font-size:12px; color:var(--text-muted); margin-top:12px; white-space:pre-wrap; font-family:monospace; background:rgba(0,0,0,0.2); border:1px solid var(--border-color); border-radius:6px; padding:12px;"></div>
     </div>
 
     <div class="card">
       <h2>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
         Live Connection Checker
       </h2>
       ${renderStatusBlock(true)}
@@ -861,18 +852,18 @@ export async function renderIosPage(ctx: SetupContext): Promise<string> {
     <style>${SETUP_STYLES}</style>
     
     <div class="card" style="padding-bottom:16px;">
-      <h2 style="margin-bottom:6px;">iOS Setup checklist</h2>
-      <p style="color:var(--text-muted); font-size:12px; margin-bottom:16px;">Click on step nodes to mark them completed. Progress is saved locally.</p>
+      <h2 style="margin-bottom:6px;">iOS setup checklist</h2>
+      <p style="color:var(--text-muted); font-size:12px; margin-bottom:16px;">Click a step's circle to mark it done. Progress is saved on this device.</p>
       <div class="progress-track"><div class="progress-bar" id="stepper-progress"></div></div>
       
       <div class="stepper">
         <div class="step-node">
           <div class="step-dot"><svg viewBox="0 0 24 24" fill="none" stroke-width="4"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
-          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">1 · Load onboarding on iOS</h3>
-          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Scan this QR with your iPhone camera to load the cert installation setup on Safari.</p>
+          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">1 · Start the proxy and open this page on the iPhone</h3>
+          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Press <strong>Start proxy</strong> in the Live Connection Checker below, then scan this QR code with the iPhone camera to open these steps in Safari.</p>
           <div style="display:flex; flex-wrap:wrap; gap:20px; align-items:center;">
             <div class="qr-container">${setupQr.svg}</div>
-            <div class="kv" style="flex:1; min-width:240px;">
+            <div class="kv" style="flex:1; min-width:min(240px,100%);">
               <div>Setup URL</div><div class="copy">${escape(ctx.setupUrl + "ios")}</div>
               <div>LAN IP</div><div><code data-conn="lan-ip">${escape(ctx.lanIp)}</code></div>
               <div>Proxy Host</div><div class="copy" data-conn="proxy-host">${escape(ctx.proxyHost)}</div>
@@ -880,18 +871,18 @@ export async function renderIosPage(ctx: SetupContext): Promise<string> {
             </div>
           </div>
           <div style="margin-top:14px;">
-            <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:6px 12px; font-size:12px;" title="Wi-Fi değiştiyse IP'yi yenile">
+            <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:6px 12px; font-size:12px;" title="Refresh the IP if your Wi-Fi changed">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-              IP yenile
+              Refresh IP
             </button>
-            <span style="font-size:11px; color:var(--text-muted); margin-left:8px;">Wi-Fi değiştirdiysen bas — proxy adresi ve QR güncellenir.</span>
+            <span style="font-size:11px; color:var(--text-muted); margin-left:8px;">Press this if your Wi-Fi changed — the proxy address and QR code will update.</span>
           </div>
         </div>
 
         <div class="step-node">
           <div class="step-dot"><svg viewBox="0 0 24 24" fill="none" stroke-width="4"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
-          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">2 · Download mitmproxy CA Profile</h3>
-          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Tap the download button inside iOS Safari. Safari will request permission to download a Configuration Profile.</p>
+          <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">2 · Download the CA profile</h3>
+          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Tap the button below in Safari on the iPhone and allow the profile download.</p>
           <div style="display:flex; align-items:center; gap:12px; margin-bottom:8px;">
             <a class="btn" href="${escape(ctx.caCertUrl)}" download>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -905,20 +896,20 @@ export async function renderIosPage(ctx: SetupContext): Promise<string> {
         <div class="step-node">
           <div class="step-dot"><svg viewBox="0 0 24 24" fill="none" stroke-width="4"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
           <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">3 · Install iOS Profile</h3>
-          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Open <strong>Settings → General → VPN & Device Management</strong>. Select the downloaded <em>mitmproxy</em> certificate profile and follow prompts to install.</p>
+          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Open <strong>Settings → General → VPN & Device Management</strong>. Select the downloaded <em>Analytics Test CA</em> profile (this is Peek's own certificate) and follow the prompts to install it.</p>
         </div>
 
         <div class="step-node">
           <div class="step-dot"><svg viewBox="0 0 24 24" fill="none" stroke-width="4"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
           <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">4 · Enable Full Trust</h3>
-          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Navigate to <strong>Settings → General → About → Certificate Trust Settings</strong>. Toggle the <em>mitmproxy</em> root certificate option to ON. (Applies to HTTPS decryptions).</p>
+          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Navigate to <strong>Settings → General → About → Certificate Trust Settings</strong>. Toggle the <em>Analytics Test CA</em> root certificate option to ON. This is required to decrypt HTTPS.</p>
         </div>
 
         <div class="step-node">
           <div class="step-dot"><svg viewBox="0 0 24 24" fill="none" stroke-width="4"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
           <h3 style="margin:0 0 8px; font-size:14px; color:#fff;">5 · Configure Manual Wi-Fi Proxy</h3>
-          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">iOS requires manual configuration to route network traffic to mitmproxy.</p>
-          <ol style="color:#cbd5e1; font-size:13px; padding-left:18px; line-height:1.6;">
+          <p style="color:var(--text-muted); font-size:13px; margin:0 0 14px; line-height:1.5;">Point the iPhone's Wi-Fi at Peek. When you finish testing, set this back to <strong>Off</strong>; otherwise the phone has no internet while the proxy is stopped.</p>
+          <ol style="color:#d4d4d8; font-size:13px; padding-left:18px; line-height:1.6;">
             <li>Go to <strong>Settings → Wi-Fi</strong>. Tap the (i) info button next to your Wi-Fi name.</li>
             <li>Scroll down and select <strong>HTTP Proxy → Configure Proxy → Manual</strong>.</li>
             <li>Server: <span class="copy" data-conn="proxy-host">${escape(ctx.proxyHost)}</span></li>
@@ -932,7 +923,6 @@ export async function renderIosPage(ctx: SetupContext): Promise<string> {
 
     <div class="card">
       <h2>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
         Live Connection Checker
       </h2>
       ${renderStatusBlock(true)}
@@ -945,22 +935,24 @@ export async function renderIosPage(ctx: SetupContext): Promise<string> {
 function renderStatusBlock(showTestBtn = false): string {
   return `
     <div class="kv">
-      <div>Proxy Status</div><div><span class="pill idle" id="pill-proxy">checking…</span> <code id="proxy-host">--</code></div>
-      <div>Banka modu</div><div>
+      <div>Proxy</div><div><span class="pill idle" id="pill-proxy">checking…</span> <code id="proxy-host">--</code>
+        <button id="setup-start" onclick="proxyAction('start')" style="display:none; padding:4px 10px; font-size:12px;">Start proxy</button>
+        <button id="setup-stop" class="btn secondary" onclick="proxyAction('stop')" style="display:none; padding:4px 10px; font-size:12px;">Stop proxy</button></div>
+      <div>Bank mode</div><div>
         <label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
           <input type="checkbox" id="bank-mode" onchange="toggleBankMode(this)" style="margin-top:3px;">
-          <span>Sadece analitik trafiğini çöz<br><span style="opacity:.65; font-size:12px;">Banka gibi sertifika sabitleyen (SSL pinning) uygulamalar "internet yok" / "güncelle" diyorsa aç. Firebase, Adjust, Insider… yakalanır; uygulamanın kendi trafiğine dokunulmaz.</span></span>
+          <span>Decrypt analytics traffic only<br><span style="opacity:.65; font-size:12px;">Turn this on if an app that uses SSL pinning (e.g. a banking app) says "no internet" or "please update". Firebase, Adjust, Insider… are still captured; the app's own traffic is left untouched.</span></span>
         </label>
       </div>
-      <div>Captured Requests</div><div><strong id="captured-count" style="font-size:14px; color:#a5b4fc;">0</strong></div>
-      <div>Last Event</div><div><code id="last-event">no events yet</code></div>
-      <div>CA Certificate</div><div><span class="pill idle" id="pill-cert">checking…</span></div>
-      <div>ADB Devices</div><div><ul id="devices-list" style="margin:0; padding:0; list-style:none;"></ul></div>
+      <div>Captured requests</div><div><strong id="captured-count" style="font-size:14px;">0</strong></div>
+      <div>Last event</div><div><code id="last-event">no events yet</code></div>
+      <div>CA certificate</div><div><span class="pill idle" id="status-cert">checking…</span></div>
+      <div>ADB devices</div><div><ul id="status-devices" style="margin:0; padding:0; list-style:none;"></ul></div>
     </div>
     <details style="margin-top:18px;" open>
-      <summary style="cursor:pointer; font-weight:600;">Uygulamanın bağlandığı adresler (<span id="conn-count">0</span>)</summary>
-      <p style="opacity:.7; font-size:12px; margin:8px 0;">Listede olmayan bir analitik SDK'sını (ör. bankanın kendi sunucusundaki Dataroid) burada bul ve <b>Yakala</b>'ya bas; istekleri Other sekmesine düşer. "dataroid" geçen adresler otomatik yakalanır.</p>
-      <input id="conn-filter" placeholder="Filtrele (ör. dataroid, analytics, event)" oninput="renderConnections(lastConnections)" style="width:100%; margin-bottom:8px;">
+      <summary style="cursor:pointer; font-weight:600;">Hosts the app connects to (<span id="conn-count">0</span>)</summary>
+      <p style="opacity:.7; font-size:12px; margin:8px 0;">Find an analytics SDK that isn't in the built-in list (e.g. a self-hosted Dataroid). Outside Bank mode everything is captured already; in Bank mode press <b>Capture</b> next to the host and its requests show up in Live debug. Hosts containing "dataroid" are captured automatically.</p>
+      <input id="conn-filter" placeholder="Filter (e.g. dataroid, analytics, event)" oninput="renderConnections(lastConnections)" style="width:100%; margin-bottom:8px;">
       <div id="conn-list" style="max-height:340px; overflow:auto; font-size:13px;"></div>
     </details>
     ${showTestBtn ? `

@@ -64,7 +64,7 @@ export function buildSpecCsv(spec: CanonicalSpec, events: NormalizedEvent[]): st
   for (const r of ctx.results) {
     const specEv = ctx.specByKey.get(resultKey(r.event, r.vendor));
     if (r.status === "missing" || r.occurrences.length === 0) {
-      const row = [r.event, r.vendor ?? "", "", "", "missing", "event hiç gelmedi", ...paramKeys.map(() => "")];
+      const row = [r.event, r.vendor ?? "", "", "", "missing", "event never received", ...paramKeys.map(() => "")];
       lines.push(row.map(csvEscape).join(","));
       continue;
     }
@@ -76,10 +76,10 @@ export function buildSpecCsv(spec: CanonicalSpec, events: NormalizedEvent[]): st
 
       if (hasItems && items.length > 0) {
         items.forEach((item, j) => {
-          lines.push(buildCsvRow(ctx, r, specEv!, occ.failedChecks, eventParams, item, j, paramKeys));
+          lines.push(buildCsvRow(ctx, r, specEv!, occ.failedChecks, eventParams, item, j, paramKeys, occ.receivedAt));
         });
       } else {
-        lines.push(buildCsvRow(ctx, r, specEv, occ.failedChecks, eventParams, null, null, paramKeys));
+        lines.push(buildCsvRow(ctx, r, specEv, occ.failedChecks, eventParams, null, null, paramKeys, occ.receivedAt));
       }
     }
   }
@@ -96,17 +96,19 @@ function buildCsvRow(
   eventParams: Record<string, unknown>,
   item: Record<string, unknown> | null,
   itemIndex: number | null,
-  paramKeys: string[]
+  paramKeys: string[],
+  receivedAt: string
 ): string {
   // Checks relevant to THIS row: event-scope checks land on the event-only row
   // or the first item row (avoid repeating on every item); item-scope checks
   // land on their own item row.
   const rowChecks = allChecks.filter((c) => {
     if (c.scope === "event") return itemIndex === null || itemIndex === 0;
-    return c.itemIndex === itemIndex;
+    // No item rows (items[] missing) or a check without an index: keep it visible.
+    return itemIndex === null || c.itemIndex === itemIndex || (c.itemIndex === undefined && itemIndex === 0);
   });
   const status = rowChecks.length === 0 ? "pass" : "fail";
-  const failed = rowChecks.map((c) => `${c.scope === "item" ? "item." : ""}${c.key}: ${c.message}`).join(" | ");
+  const failed = rowChecks.map((c) => `${c.scope === "item" && c.itemIndex !== undefined ? "item." : ""}${c.key}: ${c.message}`).join(" | ");
 
   const values = paramKeys.map((key) => {
     const scope = specEv ? scopeOfKey(specEv, key) : "event";
@@ -114,7 +116,7 @@ function buildCsvRow(
     return formatCell(v);
   });
 
-  return [r.event, r.vendor ?? "", "", itemIndex === null ? "" : String(itemIndex), status, failed, ...values]
+  return [r.event, r.vendor ?? "", receivedAt, itemIndex === null ? "" : String(itemIndex), status, failed, ...values]
     .map(csvEscape)
     .join(",");
 }
@@ -134,7 +136,7 @@ export function buildSpecReportHtml(spec: CanonicalSpec, events: NormalizedEvent
   const sections = ctx.results.map((r) => renderEventSection(ctx, r)).join("");
 
   return `<!DOCTYPE html>
-<html lang="tr"><head><meta charset="utf-8" />
+<html lang="en"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Analytics Spec Report${spec.app ? " — " + esc(spec.app) : ""}</title>
 <style>
@@ -161,11 +163,11 @@ export function buildSpecReportHtml(spec: CanonicalSpec, events: NormalizedEvent
 </style></head>
 <body>
   <h1>Analytics Spec Report${spec.app ? " · " + esc(spec.app) : ""}</h1>
-  <div class="muted">Üretildi: ${esc(now)} · ${ctx.results.length} event türü · ${fired} tanesi geldi</div>
+  <div class="muted">Generated: ${esc(now)} · ${ctx.results.length} event types · ${fired} received</div>
   <div class="summary">
-    <span class="pill pass">${passed} geçti</span>
-    <span class="pill fail">${failed} hatalı</span>
-    <span class="pill miss">${missing} gelmedi</span>
+    <span class="pill pass">${passed} passed</span>
+    <span class="pill fail">${failed} failed</span>
+    <span class="pill miss">${missing} missing</span>
   </div>
   ${spec.notes ? `<p class="muted">${esc(spec.notes)}</p>` : ""}
   ${sections}
@@ -173,21 +175,21 @@ export function buildSpecReportHtml(spec: CanonicalSpec, events: NormalizedEvent
 }
 
 function renderEventSection(ctx: Ctx, r: SpecEventResult): string {
-  const badge = r.status === "pass" ? `<span class="pill pass">geçti</span>`
-    : r.status === "fail" ? `<span class="pill fail">hatalı</span>`
-      : `<span class="pill miss">gelmedi</span>`;
+  const badge = r.status === "pass" ? `<span class="pill pass">passed</span>`
+    : r.status === "fail" ? `<span class="pill fail">failed</span>`
+      : `<span class="pill miss">missing</span>`;
 
   if (r.status === "missing") {
     return `<div class="ev"><div class="ev-head"><b>${esc(r.event)}</b>${vendorTag(r.vendor)}${badge}
-      <span class="muted">— bu event hiç yakalanmadı</span></div></div>`;
+      <span class="muted">— this event was never captured</span></div></div>`;
   }
 
   const occ = r.occurrences.map((o, i) => {
     const evt = ctx.byId.get(o.eventId);
     const checks = o.failedChecks.length
-      ? `<ul class="checks">${o.failedChecks.map((c) => `<li>${c.scope === "item" ? `item[${c.itemIndex}].` : ""}${esc(c.key)} — ${esc(c.message)}</li>`).join("")}</ul>`
-      : `<div class="muted" style="font-size:12px;">tüm kontroller geçti</div>`;
-    const payload = evt ? `<details><summary>ham payload (kanıt)</summary><pre>${esc(safeJson(evt.params))}</pre></details>` : "";
+      ? `<ul class="checks">${o.failedChecks.map((c) => `<li>${c.scope === "item" && c.itemIndex !== undefined ? `item[${c.itemIndex}].` : ""}${esc(c.key)} — ${esc(c.message)}</li>`).join("")}</ul>`
+      : `<div class="muted" style="font-size:12px;">all checks passed</div>`;
+    const payload = evt ? `<details><summary>raw payload (evidence)</summary><pre>${esc(safeJson(evt.params))}</pre></details>` : "";
     return `<div class="occ ${o.status}">
       <div><b style="color:${o.status === "pass" ? "#6ee7b7" : "#fca5a5"}">#${i + 1} ${o.status === "pass" ? "✓" : "✗"}</b>
       <span class="muted">${esc(o.receivedAt)}</span></div>
@@ -195,7 +197,7 @@ function renderEventSection(ctx: Ctx, r: SpecEventResult): string {
   }).join("");
 
   return `<div class="ev"><div class="ev-head"><b>${esc(r.event)}</b>${vendorTag(r.vendor)}${badge}
-    <span class="muted">${r.firedCount} kez geldi</span></div>${occ}</div>`;
+    <span class="muted">received ${r.firedCount}×</span></div>${occ}</div>`;
 }
 
 function vendorTag(v?: string): string {

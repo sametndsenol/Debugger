@@ -28,7 +28,7 @@ export async function runAnalyticsTest(input: RunInput): Promise<RunOutcome> {
   const config = await loadConfig(input.configPath, input.cwd);
   const ctx = await createRunContext(input, config);
 
-  log.header("Analytics Test");
+  log.header("Peek");
   log.dim(`Run ID:   ${ctx.runId}`);
   log.dim(`Platform: ${input.platform}`);
   if (input.appPath) log.dim(`App:      ${input.appPath}`);

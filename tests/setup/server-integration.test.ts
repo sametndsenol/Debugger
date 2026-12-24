@@ -73,7 +73,7 @@ describe("SetupServer (real HTTP)", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     // The logcat-based capture flow: adb connect, package input, start button.
-    expect(html).toContain("Firebase / GA4 yakalama");
+    expect(html).toContain("Firebase / GA4 capture");
     expect(html).toContain("fb-package-input");
     expect(html).toContain("startFirebaseCapture()");
     expect(html).toContain("/live");

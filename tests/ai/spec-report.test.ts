@@ -83,8 +83,8 @@ describe("buildSpecReportHtml", () => {
     expect(html).not.toContain("http://"); // no external CDN/resources
     expect(html).toContain("Defacto");
     expect(html).toContain("add_to_cart");
-    expect(html).toContain("hatalı"); // brand mismatch -> failed
-    expect(html).toContain("ham payload"); // evidence section
+    expect(html).toContain("failed"); // brand mismatch -> failed
+    expect(html).toContain("raw payload"); // evidence section
     expect(html).toContain("item_brand"); // the failing check is named
     expect(html).toContain("purchase"); // missing event still listed
   });

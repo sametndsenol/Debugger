@@ -78,8 +78,42 @@ function expandQueryEvents(query: Record<string, string | string[]>): Array<{ ev
         params[key] = pick;
       }
     }
+    const items = Object.keys(query)
+      .filter((k) => /^pr\d+$/.test(k))
+      .sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))
+      .flatMap((k) => {
+        const v = query[k];
+        const pick = Array.isArray(v) ? v[idx] ?? v[0] : v;
+        return pick ? [parseGa4Item(pick)] : [];
+      });
+    if (items.length > 0) params.items = items;
     return { event: String(name), params };
   });
+}
+
+const GA4_ITEM_FIELDS: Record<string, string> = {
+  id: "item_id", nm: "item_name", br: "item_brand", ca: "item_category",
+  c2: "item_category2", c3: "item_category3", c4: "item_category4", c5: "item_category5",
+  va: "item_variant", pr: "price", qt: "quantity", cp: "coupon", ds: "discount",
+  lp: "index", ln: "item_list_name", li: "item_list_id", af: "affiliation"
+};
+const GA4_NUMERIC_ITEM_FIELDS = new Set(["pr", "qt", "ds", "lp"]);
+
+/** GA4 product string: "idA1~nmShirt~pr100"; custom params come as k0name~v0value. */
+function parseGa4Item(raw: string): Record<string, unknown> {
+  const item: Record<string, unknown> = {};
+  const customNames: Record<string, string> = {};
+  for (const part of raw.split("~")) {
+    const code = part.slice(0, 2);
+    const value = part.slice(2);
+    const field = GA4_ITEM_FIELDS[code];
+    if (field) {
+      const n = Number(value);
+      item[field] = GA4_NUMERIC_ITEM_FIELDS.has(code) && value !== "" && !Number.isNaN(n) ? n : value;
+    } else if (/^k\d$/.test(code)) customNames[code[1]!] = value;
+    else if (/^v\d$/.test(code)) item[customNames[code[1]!] ?? code] = value;
+  }
+  return item;
 }
 
 function buildEvent(

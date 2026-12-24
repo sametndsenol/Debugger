@@ -76,12 +76,12 @@ function evaluateEvent(ev: SpecEvent, events: NormalizedEvent[]): SpecEventResul
     if (itemParams.length > 0 || itemRules.length > 0) {
       const items = params.items;
       if (!Array.isArray(items) || items.length === 0) {
-        failed.push({ scope: "item", key: "items", rule: "required", message: "items[] yok veya boş" });
+        failed.push({ scope: "item", key: "items", rule: "required", message: "items[] missing or empty" });
       } else {
         items.forEach((it, j) => {
           const item = (it ?? {}) as Record<string, unknown>;
           if (typeof it !== "object" || it === null) {
-            failed.push({ scope: "item", itemIndex: j, key: "items", rule: "type", message: `items[${j}] obje değil` });
+            failed.push({ scope: "item", itemIndex: j, key: "items", rule: "type", message: `items[${j}] is not an object` });
             return;
           }
           failed.push(...checkParams(item, itemParams, "item", j));
@@ -114,16 +114,16 @@ function checkParams(
     const present = p.key in target && target[p.key] !== undefined && target[p.key] !== null;
     if (!present) {
       if (p.required) {
-        out.push({ scope, itemIndex, key: p.key, rule: "required", message: `${p.key} eksik` });
+        out.push({ scope, itemIndex, key: p.key, rule: "required", message: `${p.key} is missing` });
       }
       continue;
     }
     const value = target[p.key];
     if (p.type && !typeOk(value, p.type)) {
-      out.push({ scope, itemIndex, key: p.key, rule: "type", message: `${p.key} tipi ${p.type} olmalı (gelen: ${describe(value)})` });
+      out.push({ scope, itemIndex, key: p.key, rule: "type", message: `${p.key} should be ${p.type} (got: ${describe(value)})` });
     }
     if (p.match === "fixed" && p.equals !== undefined && value !== p.equals) {
-      out.push({ scope, itemIndex, key: p.key, rule: "equals", message: `${p.key} = ${String(p.equals)} bekleniyordu (gelen: ${describe(value)})` });
+      out.push({ scope, itemIndex, key: p.key, rule: "equals", message: `expected ${p.key} = ${String(p.equals)} (got: ${describe(value)})` });
     }
   }
   return out;
@@ -142,7 +142,7 @@ function checkRules(
 
     if (r.op === "nonEmpty") {
       if (left === undefined || left === null || String(left).trim() === "") {
-        out.push({ scope, itemIndex, key: r.left, rule: "nonEmpty", message: r.note ?? `${r.left} boş olmamalı` });
+        out.push({ scope, itemIndex, key: r.left, rule: "nonEmpty", message: r.note ?? `${r.left} must not be empty` });
       }
       continue;
     }
@@ -201,7 +201,9 @@ function describe(v: unknown): string {
 }
 
 function defaultRuleMessage(r: SpecRule, left: unknown, right: unknown): string {
-  return `${r.left} (${describe(left)}) ${r.op} ${describe(right)} kuralını bozuyor`;
+  const words: Record<string, string> = { lt: "<", lte: "≤", gt: ">", gte: "≥", eq: "=", ne: "≠" };
+  if (r.op === "matches") return `${r.left} (${describe(left)}) must match ${describe(right)}`;
+  return `${r.left} (${describe(left)}) must be ${words[r.op] ?? r.op} ${describe(right)}`;
 }
 
 function safeRegex(pattern: string): RegExp {

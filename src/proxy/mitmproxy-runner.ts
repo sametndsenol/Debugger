@@ -116,15 +116,15 @@ export async function resolveMitmdumpCommand(explicit?: string): Promise<Mitmdum
   if (resourcesPath && existsSync(join(resourcesPath, "app.asar"))) {
     const dir = join(resourcesPath, "mitmproxy");
     throw new Error(
-      `Uygulamayla gelen mitmproxy dosyaları eksik (${dir}). Kurulumdan sonra silinmişler — ` +
-        "büyük ihtimalle antivirüs karantinaya aldı. Windows Güvenliği → Koruma geçmişi'ne bakın, " +
-        "bu klasörü istisnaya ekleyip uygulamayı yeniden kurun (şirket bilgisayarında IT'den isteyin). " +
-        "Alternatif: mitmproxy'yi ayrıca kurun (`pip install mitmproxy`), uygulama onu kullanır."
+      `The bundled mitmproxy files are missing (${dir}). They were deleted after install — ` +
+        "most likely quarantined by antivirus. Check Windows Security → Protection history, " +
+        "add this folder as an exclusion and reinstall the app (on a work computer, ask IT). " +
+        "Alternative: install mitmproxy separately (`pip install mitmproxy`) and the app will use it."
     );
   }
   throw new Error(
-    "mitmdump bulunamadı. macOS: `brew install mitmproxy` çalıştırıp uygulamayı yeniden başlatın. " +
-      "Windows/Linux: `pip install mitmproxy`. (mitmproxy kurulu değilse proxy başlayamaz ve telefon internete çıkamaz.)"
+    "mitmdump not found. macOS: run `brew install mitmproxy` and restart the app. " +
+      "Windows/Linux: `pip install mitmproxy`. (Without mitmproxy the proxy can't start and the phone has no internet through it.)"
   );
 }
 

@@ -208,14 +208,14 @@ export class AndroidDeviceManager implements DeviceManager {
   /** `adb pair host:port <code>` — the code is the QR's P: password. */
   async pair(hostPort: string, code: string): Promise<{ ok: boolean; output: string }> {
     const res = await tryRun(this.adb, ["pair", hostPort, code], { env: this.mdnsEnv() });
-    const output = res ? `${res.stdout}\n${res.stderr}` : "pair komutu çalışmadı";
+    const output = res ? `${res.stdout}\n${res.stderr}` : "pair command did not run";
     return { ok: !!res && /Successfully paired/i.test(output), output: output.trim() };
   }
 
   /** `adb connect host:port`. */
   async connect(hostPort: string): Promise<{ ok: boolean; output: string }> {
     const res = await tryRun(this.adb, ["connect", hostPort], { env: this.mdnsEnv() });
-    const output = res ? `${res.stdout}\n${res.stderr}` : "connect komutu çalışmadı";
+    const output = res ? `${res.stdout}\n${res.stderr}` : "connect command did not run";
     return { ok: !!res && /connected to|already connected/i.test(output), output: output.trim() };
   }
 
@@ -315,7 +315,7 @@ export class AndroidDeviceManager implements DeviceManager {
         `sh ${remoteScript} ${hash}`
       ]);
     }
-    const runOut = runRes ? `${runRes.stdout}\n${runRes.stderr}`.trim() : "(komut çalışmadı)";
+    const runOut = runRes ? `${runRes.stdout}\n${runRes.stderr}`.trim() : "(command did not run)";
     log.push(`install (${method || "su"}):\n${runOut}`);
 
     // Restore adbd to non-root so later normal adb calls behave predictably.
@@ -323,7 +323,7 @@ export class AndroidDeviceManager implements DeviceManager {
 
     const ok = /AC_OK/.test(runOut);
     if (!ok && /su:.*not found|inaccessible|permission denied/i.test(runOut)) {
-      log.push("→ Root alınamadı. Cihaz gerçekten rootlu mu? Magisk'te 'su' izni ver.");
+      log.push("→ Could not get root. Is the device really rooted? Grant 'su' access in Magisk.");
     }
     return { ok, rooted: rooted || method === "su", androidRelease, method: method || "su", output: log.join("\n") };
   }

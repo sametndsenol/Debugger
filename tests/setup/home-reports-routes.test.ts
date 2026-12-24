@@ -65,7 +65,7 @@ describe("home routes (reports removed)", () => {
     const res = await fetch(`http://127.0.0.1:${port}/`);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("Automated Analytics");
+    expect(html).toContain("See the analytics events your app sends");
     expect(html).toContain("/setup");
     expect(html).toContain("/live");
     expect(html).not.toContain("Recent Test Runs");

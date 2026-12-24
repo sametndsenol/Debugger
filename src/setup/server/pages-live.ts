@@ -18,9 +18,13 @@ const state = {
   // events; hidden by default so the tab reads like an event stream.
   hideDataroidNoise: true,
   paramSearch: '',
-  events: [],         // newest first, capped at 500 client-side
+  events: [],         // newest first, same cap as the server buffer
   selectedId: null,
-  lastSeen: null,
+  cursor: null,       // server arrival number we are caught up to
+  pollGen: 0,         // bumped on tab switch / clear to drop stale responses
+  polling: null,
+  arrived: 0,         // new events since page load (velocity chart)
+  detailKey: null,
   paused: false,
   search: '',
   soundEnabled: false,
@@ -37,7 +41,8 @@ function activeVendors() {
 function switchTab(tab) {
   state.activeTab = tab;
   state.events = [];
-  state.lastSeen = null;
+  state.cursor = null;
+  state.pollGen++;
   state.selectedId = null;
   document.querySelectorAll('.tab-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
@@ -47,35 +52,32 @@ function switchTab(tab) {
   const adj = $('adjust-csv-wrap');
   if (adj) adj.style.display = tab === 'adjust' ? 'flex' : 'none';
   render();
-  void poll();
+  void poll(true);
 }
 
-async function poll() {
-  if (state.paused) return;
-  const vendors = activeVendors().join(',');
-  const url = '/api/live/events?vendors=' + encodeURIComponent(vendors) +
-              '&limit=200' +
-              (state.lastSeen ? '&since=' + encodeURIComponent(state.lastSeen) : '');
+// force: load the newly opened tab once even while the stream is paused.
+async function poll(force) {
+  if (state.paused && force !== true) return;
+  const gen = state.pollGen;
+  if (state.polling === gen) return; // the previous request is still running
+  state.polling = gen;
+  const first = state.cursor === null;
+  const url = '/api/live/events?vendors=' + encodeURIComponent(activeVendors().join(',')) +
+              '&after=' + (state.cursor || 0);
   try {
     const r = await fetch(url, { cache: 'no-store' });
     const d = await r.json();
+    if (gen !== state.pollGen) return; // tab changed or list cleared meanwhile
+    state.cursor = d.cursor;
+    if (d.reset) state.events = [];
     if (Array.isArray(d.events) && d.events.length > 0) {
-      // Audio Chime on new event
-      if (state.lastSeen && state.soundEnabled) {
-        playBeep();
+      if (!first) {
+        state.arrived += d.events.length;
+        if (state.soundEnabled) playBeep();
       }
-
-      // Add a 'new-arrival' flag to newly received events for entrance animations
       const animatedEvents = d.events.map(ev => ({ ...ev, isNew: true }));
-
-      // Prepends new events and caps at 500
-      state.events = animatedEvents.concat(state.events).slice(0, 500);
-      
-      const newest = state.events[0];
-      if (newest && newest.receivedAt) state.lastSeen = newest.receivedAt;
-      
+      state.events = animatedEvents.concat(state.events).slice(0, 2000);
       render();
-
       // Clear the isNew flag shortly after rendering to prevent animation repeating
       setTimeout(() => {
         state.events.forEach(ev => ev.isNew = false);
@@ -85,6 +87,8 @@ async function poll() {
     }
   } catch (e) {
     console.warn('poll failed', e);
+  } finally {
+    if (state.polling === gen) state.polling = null;
   }
 }
 
@@ -157,20 +161,20 @@ function importAdjustCsv(file) {
     var text = String(reader.result || '');
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     var rows = parseCsv(text);
-    if (!rows.length) { showToast('CSV boş görünüyor', 'error'); return; }
+    if (!rows.length) { showToast('The CSV looks empty', 'error'); return; }
     var head = rows[0].map(function (h) { return h.trim().toLowerCase(); });
-    var ti = head.indexOf('token'), ni = head.indexOf('name');
-    var start = 1;
-    if (ti === -1 || ni === -1) { ti = 0; ni = 1; start = 0; }
+    var find = function (names) { return head.findIndex(function (h) { return names.indexOf(h) !== -1; }); };
+    var ti = find(['token', 'event token', 'event_token']), ni = find(['name', 'event name', 'event_name', 'event']);
+    if (ti === -1 || ni === -1) { showToast('This CSV needs a "token" and a "name" column', 'error'); return; }
     var added = 0;
-    for (var i = start; i < rows.length; i++) {
+    for (var i = 1; i < rows.length; i++) {
       var tok = (rows[i][ti] || '').trim(), name = (rows[i][ni] || '').trim();
       if (tok && name) { adjustNames[tok] = name; added++; }
     }
     localStorage.setItem(ADJUST_KEY, JSON.stringify(adjustNames));
     updateAdjustStatus();
     render();
-    showToast(added + ' Adjust event adı yüklendi', added ? 'success' : 'error');
+    showToast(added ? (added + (added === 1 ? ' Adjust event name loaded' : ' Adjust event names loaded')) : 'No token/name pairs found in this CSV', added ? 'success' : 'error');
   };
   reader.readAsText(file);
 }
@@ -180,13 +184,13 @@ function clearAdjustNames() {
   localStorage.removeItem(ADJUST_KEY);
   updateAdjustStatus();
   render();
-  showToast('Adjust event adları temizlendi', 'success');
+  showToast('Adjust event names cleared', 'success');
 }
 
 function updateAdjustStatus() {
   var n = Object.keys(adjustNames).length;
   var el = $('adjust-csv-status');
-  if (el) el.textContent = n ? (n + ' token eşleşmesi') : 'eşleşme yok';
+  if (el) el.textContent = n ? (n + (n === 1 ? ' token mapped' : ' tokens mapped')) : 'no mapping';
   var clr = $('adjust-csv-clear');
   if (clr) clr.style.display = n ? '' : 'none';
 }
@@ -204,11 +208,14 @@ function applyParamSearch() {
       tr.style.display = hit ? '' : 'none';
       if (hit) { any = true; shown++; }
     });
+    g.querySelectorAll('.json-pre').forEach(function (pre) {
+      if (q && !any && pre.textContent.toLowerCase().indexOf(q) !== -1) { any = true; shown++; }
+    });
     g.style.display = any || !q ? '' : 'none';
     if (q && any) g.open = true;
   });
   var info = $('param-search-info');
-  if (info) info.textContent = q ? (shown + ' eşleşme') : '';
+  if (info) info.textContent = q ? (shown + (shown === 1 ? ' match' : ' matches')) : '';
 }
 
 // --- Drag-to-reorder vendor tabs (order kept in localStorage) ----------
@@ -268,8 +275,11 @@ function setupTabDrag() {
   });
 }
 
+function isHiddenNoise(evt) {
+  return state.hideDataroidNoise && evt.vendor === 'dataroid' && /^(apm:|config:|collect:)/.test(evt.event || '');
+}
+
 function matchesSearch(evt) {
-  if (state.hideDataroidNoise && evt.vendor === 'dataroid' && /^(apm:|config:|collect:)/.test(evt.event || '')) return false;
   if (!state.search) return true;
   const q = state.search.toLowerCase();
   if (evt.event && evt.event.toLowerCase().includes(q)) return true;
@@ -284,7 +294,9 @@ function matchesSearch(evt) {
 
 // Custom JSON syntax highlighter
 function highlightJson(jsonObj) {
-  const jsonStr = JSON.stringify(jsonObj, null, 2);
+  // Captured data is untrusted: escape markup first. Quotes stay raw because
+  // the tokenizer below relies on them, and they are harmless in text nodes.
+  const jsonStr = JSON.stringify(jsonObj, null, 2).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return jsonStr.replace(/("(\\\\u[a-zA-Z0-9]{4}|\\\\[^u]|[^\\\\"])*"(\\s*:)?|\\b(true|false|null)\\b|-?\\d+(?:\\.\\d*)?(?:[eE][+-]?\\d+)?)/g, function (match) {
     let cls = 'number';
     if (/^"/.test(match)) {
@@ -348,9 +360,9 @@ function groupParams(vendor, params) {
     }
     return out;
   }
-  function push(title, icon, entries, opts) {
+  function push(title, entries, opts) {
     if (Object.keys(entries).length === 0) return;
-    groups.push({ title: title, icon: icon, entries: entries,
+    groups.push({ title: title, entries: entries,
       highlight: !!(opts && opts.highlight), collapsed: !!(opts && opts.collapsed) });
   }
 
@@ -359,11 +371,11 @@ function groupParams(vendor, params) {
     const user    = pull(function(k){ return k === '_uid' || k.indexOf('cd_') === 0 || k.indexOf('user_') === 0; });
     const screen  = pull(function(k){ return FIREBASE_SCREEN_KEYS.has(k); });
     const internals = pull(function(k){ return k.charAt(0) === '_'; });
-    push('Ecommerce',       '🛒', ecom,      { highlight: true });
-    push('User Properties', '👤', user);
-    push('Screen / Context','📺', screen);
-    push('Other',           '📦', remaining);
-    push('SDK Internals',   '🔧', internals, { collapsed: true });
+    push('Ecommerce',       ecom,      { highlight: true });
+    push('User Properties', user);
+    push('Screen / Context',screen);
+    push('Other',           remaining);
+    push('SDK Internals',   internals, { collapsed: true });
     return groups;
   }
 
@@ -373,12 +385,12 @@ function groupParams(vendor, params) {
     const identity   = pull(function(k){ return ADJUST_IDENTITY_KEYS.has(k); });
     const device     = pull(function(k){ return ADJUST_DEVICE_KEYS.has(k); });
     const timestamps = pull(isAdjustTimestampKey);
-    push('Attribution',     '🎯', attribution, { highlight: true });
-    push('Revenue / Event', '🛒', revenue, { highlight: true });
-    push('Identity',        '👤', identity);
-    push('Device & App',    '📱', device);
-    push('Other',           '📦', remaining);
-    push('Timestamps',      '⏱️', timestamps, { collapsed: true });
+    push('Attribution',     attribution, { highlight: true });
+    push('Revenue / Event', revenue, { highlight: true });
+    push('Identity',        identity);
+    push('Device & App',    device);
+    push('Other',           remaining);
+    push('Timestamps',      timestamps, { collapsed: true });
     return groups;
   }
 
@@ -404,11 +416,11 @@ function groupParams(vendor, params) {
              k === 'kind' || k === 'note' || k === 'decoded' || k === 'body_bytes' ||
              k === 'content_encoding' || k === 'content_type';
     });
-    push('Revenue / Event', '🛒', ecom, { highlight: true });
-    push('Identity',        '👤', identity);
-    push('Device & App',    '📱', device);
-    push('Other',           '📦', remaining);
-    push('SDK Meta',        '🔧', meta, { collapsed: true });
+    push('Revenue / Event', ecom, { highlight: true });
+    push('Identity',        identity);
+    push('Device & App',    device);
+    push('Other',           remaining);
+    push('SDK Meta',        meta, { collapsed: true });
     return groups;
   }
 
@@ -444,12 +456,12 @@ function groupParams(vendor, params) {
              k === 'session_id' || k === 'counter' || k === 'iaecounter' || k === 'launch_counter' ||
              k === 'endpoint_path' || k === 'decoded' || k === 'body_bytes';
     });
-    push('Revenue / Event', '🛒', ecom, { highlight: true });
-    push('Identity',        '👤', identity);
-    push('Device & App',    '📱', device);
-    push('Other',           '📦', remaining);
-    push('Timestamps',      '⏱️', timestamps, { collapsed: true });
-    push('SDK Meta',        '🔧', meta, { collapsed: true });
+    push('Revenue / Event', ecom, { highlight: true });
+    push('Identity',        identity);
+    push('Device & App',    device);
+    push('Other',           remaining);
+    push('Timestamps',      timestamps, { collapsed: true });
+    push('SDK Meta',        meta, { collapsed: true });
     return groups;
   }
 
@@ -468,10 +480,10 @@ function groupParams(vendor, params) {
              k === 'device_brand' || k === 'app_version' || k === 'sdk_version' ||
              k === 'country' || k === 'language' || k === 'timezone';
     });
-    push('Revenue / Event', '🛒', ecom, { highlight: true });
-    push('Identity',        '👤', identity);
-    push('Device & App',    '📱', device);
-    push('Other',           '📦', remaining);
+    push('Revenue / Event', ecom, { highlight: true });
+    push('Identity',        identity);
+    push('Device & App',    device);
+    push('Other',           remaining);
     return groups;
   }
 
@@ -486,10 +498,10 @@ function groupParams(vendor, params) {
       return k === 'session_id' || k === 'event_id' || k === 'insert_id' || k === 'library' ||
              k === 'sequence_number' || k === 'endpoint_path' || k === 'decoded' || k === 'body_bytes';
     });
-    push('Revenue / Event', '🛒', ecom, { highlight: true });
-    push('User Properties', '👤', userprops);
-    push('Event Properties','📦', remaining);
-    push('SDK Meta',        '🔧', meta, { collapsed: true });
+    push('Revenue / Event', ecom, { highlight: true });
+    push('User Properties', userprops);
+    push('Event Properties',remaining);
+    push('SDK Meta',        meta, { collapsed: true });
     return groups;
   }
 
@@ -512,10 +524,10 @@ function groupParams(vendor, params) {
              k === 'carrier' || k === 'locale' || k === 'language' || k === 'timezone' ||
              k === 'app_version' || k === 'sdk_version' || k === 'app_name';
     });
-    push('Revenue / Event', '🛒', ecom, { highlight: true });
-    push('Identity',        '👤', identity);
-    push('Device & App',    '📱', device);
-    push('Other',           '📦', remaining);
+    push('Revenue / Event', ecom, { highlight: true });
+    push('Identity',        identity);
+    push('Device & App',    device);
+    push('Other',           remaining);
     return groups;
   }
 
@@ -528,10 +540,10 @@ function groupParams(vendor, params) {
       return k === 'app_package' || k === 'app_version' || k === 'app_build' || k === 'sdk_version' ||
              k === 'language' || k === 'country' || k === 'timezone';
     });
-    push('Event Attributes', '📦', remaining, { highlight: true });
-    push('Super Properties', '👤', superProps);
-    push('Session',          '⏱', session);
-    push('App & SDK',        '📱', app, { collapsed: true });
+    push('Event Attributes', remaining, { highlight: true });
+    push('Super Properties', superProps);
+    push('Session',          session);
+    push('App & SDK',        app, { collapsed: true });
     return groups;
   }
 
@@ -539,12 +551,12 @@ function groupParams(vendor, params) {
     const meta = pull(function(k){
       return k === 'method' || k === 'path' || k === 'contentType' || k === 'bodyBytes';
     });
-    push('Request Meta',    '🔧', meta);
-    push('Other',           '📦', remaining);
+    push('Request Meta',    meta);
+    push('Other',           remaining);
     return groups;
   }
 
-  push('Parameters', '📦', remaining);
+  push('Parameters', remaining);
   return groups;
 }
 
@@ -598,7 +610,7 @@ function renderGroup(group) {
   }).join('');
   return '<details class="param-group' + (group.highlight ? ' highlight' : '') + '"' +
     (group.collapsed ? '' : ' open') + '>' +
-    '<summary><span class="group-icon">' + group.icon + '</span>' +
+    '<summary>' +
       '<span class="group-title">' + escapeHtml(group.title) + '</span>' +
       '<span class="badge-count">' + count + '</span>' +
     '</summary>' +
@@ -654,16 +666,16 @@ function renderRawBody(evt) {
   if (!text) return '';
   let inner, label;
   if (looksBinary(text)) {
-    label = 'ikili';
-    inner = '<div style="color:var(--text-muted); font-size:12px; padding:8px 12px;">[ikili veri · ~' + approxBytes + ' bayt] — yapısal parametreler yukarıda çözüldü.</div>';
+    label = 'binary';
+    inner = '<div style="color:var(--text-muted); font-size:12px; padding:8px 12px;">[binary data · ~' + approxBytes + ' bytes]' + (evt.vendor === 'unknown' ? '' : ' — structured parameters are decoded above.') + '</div>';
   } else {
     const b = renderBodyRows(text);
     label = b.kind;
     inner = b.html;
   }
   return '<details class="param-group" open>' +
-    '<summary><span class="group-icon">📄</span>' +
-      '<span class="group-title">Ham İstek Gövdesi</span>' +
+    '<summary>' +
+      '<span class="group-title">Raw request body</span>' +
       '<span class="badge-count">' + label + '</span>' +
     '</summary>' + inner +
   '</details>';
@@ -674,28 +686,34 @@ function render() {
   const paramSearchFocus = activeEl && activeEl.id === 'param-search'
     ? { start: activeEl.selectionStart, end: activeEl.selectionEnd } : null;
   const list = $('event-list');
-  const filtered = state.events.filter(matchesSearch);
-  const counts = state.events.reduce(function (acc, e) {
+  const visible = state.events.filter(function (e) { return !isHiddenNoise(e); });
+  const filtered = visible.filter(matchesSearch);
+  const counts = visible.reduce(function (acc, e) {
     acc[e.event] = (acc[e.event] || 0) + 1;
     return acc;
   }, {});
   
-  $('event-count').textContent = String(state.events.length);
+  $('event-count').textContent = String(visible.length);
+  $('event-count-label').textContent = visible.length === 1 ? 'event' : 'events';
   $('event-unique').textContent = String(Object.keys(counts).length);
 
   if (filtered.length === 0) {
     list.innerHTML = '<li class="pill idle" style="margin:20px;">' +
-      (state.events.length === 0
+      (visible.length === 0
         ? 'No events yet — start your app and trigger some actions.'
         : 'No events match the search filter.') +
       '</li>';
+    list.dataset.empty = '1';
+  }
+  const selected = state.selectedId ? state.events.find(function (e) { return e.id === state.selectedId; }) : null;
+  if (!selected) {
+    state.detailKey = null;
     $('detail').innerHTML = '<div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; color:var(--text-muted); text-align:center; padding:40px;">' +
       '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:0.3; margin-bottom:12px;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line></svg>' +
       '<p>Select an event from the stream to inspect its keys and values.</p></div>';
-    return;
   }
 
-  list.innerHTML = filtered.map(function (evt) {
+  if (filtered.length > 0) list.innerHTML = filtered.map(function (evt) {
     const isSel = evt.id === state.selectedId;
     const isNew = evt.isNew ? ' new-arrival' : '';
     const time = evt.receivedAt ? new Date(evt.receivedAt).toLocaleTimeString() : '';
@@ -707,7 +725,7 @@ function render() {
         '</span>' +
         '<span class="evt-time">' + time + '</span>' +
       '</div>' +
-      (evt.user && evt.user.id ? '<div class="evt-row2">user_id: <code>' + evt.user.id + '</code></div>' : '') +
+      (evt.user && evt.user.id ? '<div class="evt-row2">user_id: <code>' + escapeHtml(evt.user.id) + '</code></div>' : '') +
     '</li>';
   }).join('');
 
@@ -719,9 +737,13 @@ function render() {
     });
   });
 
-  if (state.selectedId) {
-    const evt = state.events.find(function (e) { return e.id === state.selectedId; });
-    if (evt) {
+  // Rebuild the detail only when its content changes, so open groups and text
+  // selection survive while new events stream in.
+  const evt = selected;
+  const detailKey = evt ? evt.id + '|' + (adjustNameOf(evt) || '') : null;
+  if (evt && state.detailKey !== detailKey) {
+    {
+      state.detailKey = detailKey;
       const groups = groupParams(evt.vendor, evt.params || {});
       const groupsHtml = groups.map(renderGroup).join('');
       const totalParams = Object.keys(evt.params || {}).length;
@@ -738,18 +760,18 @@ function render() {
           '<div>Host</div><div><code>' + escapeHtml((evt.raw && evt.raw.host) || '') + '</code></div>' +
           '<div>Path</div><div><code style="word-break:break-all; color:#93c5fd;">' + (method ? escapeHtml(method) + ' ' : '') + escapeHtml((evt.raw && evt.raw.path) || '') + '</code></div>' +
           (evt.user && evt.user.id ? '<div>User ID</div><div><code>' + escapeHtml(evt.user.id) + '</code></div>' : '') +
-          (evt.revenue && evt.revenue.value != null ? '<div>Revenue</div><div style="color:#34d399; font-weight:600;">' + evt.revenue.value + ' ' + (evt.revenue.currency || '') + '</div>' : '') +
+          (evt.revenue && evt.revenue.value != null ? '<div>Revenue</div><div style="color:#34d399; font-weight:600;">' + escapeHtml(evt.revenue.value) + ' ' + escapeHtml(evt.revenue.currency || '') + '</div>' : '') +
         '</div>' +
         '<div style="display:flex; justify-content:space-between; align-items:center; margin-top:18px; margin-bottom:10px;">' +
           '<h3 style="margin:0; border:0; padding:0; font-size:12px;">Parameters (' + totalParams + ')</h3>' +
           '<button class="btn secondary" style="padding:4px 8px; font-size:11px;" data-json="' + escapeHtml(JSON.stringify(evt.params)) + '" onclick="copyParams(this)">Copy JSON</button>' +
         '</div>' +
         '<div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">' +
-          '<input id="param-search" placeholder="Parametrelerde ara (anahtar veya değer)…" autocomplete="off" style="flex:1;" value="' + escapeHtml(state.paramSearch) + '">' +
+          '<input id="param-search" placeholder="Search parameters (key or value)…" autocomplete="off" style="flex:1;" value="' + escapeHtml(state.paramSearch) + '">' +
           '<span id="param-search-info" style="font-size:11px; color:var(--text-muted); white-space:nowrap;"></span>' +
         '</div>' +
         '<div class="param-groups">' + groupsHtml + rawBodyHtml + '</div>';
-      // The detail pane is rebuilt on every poll: keep typing focus/caret.
+      // Keep typing focus/caret across a rebuild.
       const ps = $('param-search');
       if (ps) {
         ps.addEventListener('input', function () { state.paramSearch = ps.value; applyParamSearch(); });
@@ -834,9 +856,9 @@ function setupParamContextMenu() {
     current.key = row.getAttribute('data-pk') || '';
     current.pv = row.getAttribute('data-pv') || '""';
     menu.innerHTML =
-      '<div class="ctx-item" data-act="value">Değeri kopyala</div>' +
-      '<div class="ctx-item" data-act="key">Anahtarı kopyala</div>' +
-      '<div class="ctx-item" data-act="pair">Anahtar: değer kopyala</div>';
+      '<div class="ctx-item" data-act="value">Copy value</div>' +
+      '<div class="ctx-item" data-act="key">Copy key</div>' +
+      '<div class="ctx-item" data-act="pair">Copy key: value</div>';
     var mw = 190, mh = 108;
     var x = Math.min(e.clientX, window.innerWidth - mw - 8);
     var y = Math.min(e.clientY, window.innerHeight - mh - 8);
@@ -853,7 +875,7 @@ function setupParamContextMenu() {
 window.clearBuffer = function() {
   state.events = [];
   state.selectedId = null;
-  state.lastSeen = null;
+  state.pollGen++;
   void fetch('/api/live/clear', { method: 'POST' });
   render();
   showToast('Live stream buffer cleared', 'success');
@@ -866,7 +888,7 @@ window.exportSample = function() {
   // bare page with no way back).
   fetch(url).then(function (res) {
     if (!res.ok) {
-      showToast('Dışa aktarma başarısız (' + res.status + ')', 'error');
+      showToast('Export failed (' + res.status + ')', 'error');
       return null;
     }
     return res.blob();
@@ -875,20 +897,20 @@ window.exportSample = function() {
     const href = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = href;
-    a.download = 'analytics-test-sample-' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
+    a.download = 'peek-events-' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(href); }, 2000);
-    showToast('CSV indirildi', 'success');
+    showToast('CSV downloaded', 'success');
   }).catch(function (e) {
-    showToast('Dışa aktarma hatası: ' + e, 'error');
+    showToast('Export error: ' + e, 'error');
   });
 };
 
 // Update velocity minimap graph
 function updateMinimap() {
-  const currentCount = state.events.length;
+  const currentCount = state.arrived;
   // Calculate new events in this interval
   const countDiff = Math.max(0, currentCount - state.lastCount);
   state.lastCount = currentCount;
@@ -904,12 +926,12 @@ function updateMinimap() {
   if (container) {
     container.innerHTML = state.velocityBuckets.map(val => {
       const heightPct = Math.round((val / max) * 100);
-      const isActive = val > 0 ? 'background:var(--primary);' : 'background:rgba(255,255,255,0.06);';
+      const isActive = val > 0 ? 'background:#71717a;' : 'background:rgba(255,255,255,0.06);';
       return '<div style="flex:1; height:' + heightPct + '%; ' + isActive + ' border-radius:1px; min-width:3px; transition: height 0.3s ease;"></div>';
     }).join('');
   }
   
-  $('minimap-rate').textContent = countDiff + ' events/sec';
+  $('minimap-rate').textContent = countDiff + (countDiff === 1 ? ' event/sec' : ' events/sec');
 }
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -946,21 +968,21 @@ document.addEventListener('DOMContentLoaded', function () {
   poll();
   setInterval(poll, 1800);
   
-  state.lastCount = state.events.length;
+  state.lastCount = state.arrived;
   setInterval(updateMinimap, 1000);
 });
 `;
 
 const LIVE_STYLES = `
-  .tab-bar { display: flex; gap: 4px; margin: 0 0 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 0; }
-  .tab-btn { background: transparent; color: var(--text-muted); border: 0; border-bottom: 2px solid transparent; padding: 10px 14px; border-radius: 0; cursor: pointer; font-size: 13px; font-weight: 500; margin-bottom: -1px; transition: all 0.15s; }
-  .tab-btn:hover { color: #fff; }
+  .tab-bar { display: flex; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: 4px; margin: 0 0 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 0; }
+  .tab-btn { white-space: nowrap; flex-shrink: 0; box-shadow: none; background: transparent; color: var(--text-muted); border: 0; border-bottom: 2px solid transparent; padding: 10px 14px; border-radius: 0; cursor: pointer; font-size: 13px; font-weight: 500; margin-bottom: 0; transition: all 0.15s; }
+  .tab-btn:hover { color: #fff; box-shadow: none; filter: none; }
   .tab-btn[draggable="true"] { cursor: grab; }
   .tab-btn.dragging { opacity: 0.4; }
   .tab-btn.drop-before { box-shadow: inset 2px 0 0 #a5b4fc; }
   .tab-btn.drop-after { box-shadow: inset -2px 0 0 #a5b4fc; }
   .adj-name { color: #c4b5fd; font-weight: 500; }
-  .tab-btn.active { color: #fff; border-bottom-color: #fff; }
+  .tab-btn.active { color: #fff; border-bottom-color: var(--brand-violet); }
   
   .live-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
   .live-toolbar input#search { flex: 1; min-width: 240px; }
@@ -969,7 +991,7 @@ const LIVE_STYLES = `
   .live-grid { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 20px; align-items: start; }
   @media (max-width: 900px) { .live-grid { grid-template-columns: 1fr; } }
   
-  #event-list { list-style: none; padding: 0; margin: 0; max-height: 70vh; min-height: 360px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: 8px; background: #18181b; }
+  #event-list { list-style: none; padding: 0; margin: 0; max-height: 70vh; min-height: 360px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: 8px; background: #17181b; }
   
   /* Clean fade-in for events */
   @keyframes eventEntrance {
@@ -983,34 +1005,23 @@ const LIVE_STYLES = `
   .evt { padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.03); cursor: pointer; transition: background-color 0.1s ease; }
   .evt:last-child { border-bottom: 0; }
   .evt:hover { background: rgba(255,255,255,0.02); }
-  .evt.sel { background: rgba(255, 255, 255, 0.04); border-left: 2px solid #ffffff; padding-left: 14px; }
+  .evt.sel { background: rgba(255, 255, 255, 0.08);  }
   
   .evt-row1 { display: flex; gap: 10px; align-items: center; }
-  .evt-row2 { font-size: 11px; color: var(--text-muted); margin-top: 6px; font-family: 'JetBrains Mono', monospace; word-break: break-all; }
+  .evt-row2 { font-size: 11px; color: var(--text-muted); margin-top: 6px; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; word-break: break-all; }
   
-  .evt-vendor { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; flex-shrink: 0; }
-  .evt-vendor.v-firebase { background: rgba(245, 158, 11, 0.12); color: #fb923c; border: 1px solid rgba(245, 158, 11, 0.25); }
-  .evt-vendor.v-ga4 { background: rgba(59, 130, 246, 0.12); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.25); }
-  .evt-vendor.v-adjust { background: rgba(139, 92, 246, 0.12); color: #a78bfa; border: 1px solid rgba(139, 92, 246, 0.25); }
-  .evt-vendor.v-appsflyer { background: rgba(236, 72, 153, 0.12); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.25); }
-  .evt-vendor.v-facebook { background: rgba(37, 99, 235, 0.12); color: #60a5fa; border: 1px solid rgba(37, 99, 235, 0.25); }
-  .evt-vendor.v-tiktok { background: rgba(0, 242, 234, 0.12); color: #00f2ea; border: 1px solid rgba(0, 242, 234, 0.25); }
-  .evt-vendor.v-insider { background: rgba(250, 204, 21, 0.12); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.25); }
-  .evt-vendor.v-dataroid { background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25); }
-  .evt-vendor.v-amplitude { background: rgba(20, 184, 166, 0.12); color: #2dd4bf; border: 1px solid rgba(20, 184, 166, 0.25); }
-  .evt-vendor.v-unknown { background: rgba(107, 114, 128, 0.12); color: #9ca3af; border: 1px solid rgba(107, 114, 128, 0.25); }
   
   .evt-name { flex: 1; font-weight: 600; font-size: 13px; word-break: break-word; min-width: 0; color: #fff; }
   .evt-time { font-size: 11px; color: var(--text-muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
   
   #detail { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 20px; max-height: 70vh; min-height: 360px; overflow-y: auto; }
-  #detail h3 { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin: 20px 0 10px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.05); }
+  #detail h3 { font-size: 11px; font-weight: 600; color: var(--text-muted); margin: 20px 0 10px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.05); }
   
   .param-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
   .param-table td { padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.03); vertical-align: top; word-break: break-all; }
-  .param-table td:first-child { width: 35%; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+  .param-table td:first-child { width: 35%; color: var(--text-muted); font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 11px; }
   .param-table td:last-child { color: #f3f4f6; }
-  .param-table td code { background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(255,255,255,0.05); padding: 3px 8px; border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; display: inline-block; max-width: 100%; word-break: break-all; white-space: pre-wrap; }
+  .param-table td code { background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(255,255,255,0.05); padding: 3px 8px; border-radius: 4px; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 11px; display: inline-block; max-width: 100%; word-break: break-all; white-space: pre-wrap; }
 
   /* Grouped parameter sections (Ecommerce / User / Screen / Internals …) */
   .param-groups { display: flex; flex-direction: column; gap: 8px; }
@@ -1020,17 +1031,13 @@ const LIVE_STYLES = `
   .param-group > summary::before { content: '▸'; display: inline-block; font-size: 10px; color: var(--text-muted); transition: transform 0.12s ease; width: 10px; }
   .param-group[open] > summary::before { transform: rotate(90deg); }
   .param-group > summary:hover { background: rgba(255,255,255,0.03); }
-  .param-group .group-icon { font-size: 13px; }
   .param-group .group-title { flex: 1; letter-spacing: 0.01em; }
   .param-group .badge-count { background: rgba(255,255,255,0.06); color: var(--text-muted); padding: 1px 7px; border-radius: 10px; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .param-group.highlight { border-color: rgba(52, 211, 153, 0.25); background: rgba(52, 211, 153, 0.04); }
-  .param-group.highlight > summary { color: #6ee7b7; }
-  .param-group.highlight .badge-count { background: rgba(52, 211, 153, 0.15); color: #6ee7b7; }
   .param-group > .param-table { border-top: 1px solid rgba(255,255,255,0.05); }
 
   /* items[] rendered as cards */
   .row-items > td { padding: 12px !important; background: rgba(0,0,0,0.15); }
-  .row-items-label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .row-items-label { font-size: 11px; font-weight: 600; color: var(--text-muted); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
   .items-list { display: flex; flex-direction: column; gap: 6px; }
   .item-card { background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); border-radius: 5px; overflow: hidden; }
   .item-card > summary { list-style: none; cursor: pointer; padding: 8px 12px; display: flex; align-items: center; gap: 8px; font-size: 11px; user-select: none; }
@@ -1038,16 +1045,16 @@ const LIVE_STYLES = `
   .item-card > summary::before { content: '▸'; display: inline-block; font-size: 9px; color: var(--text-muted); transition: transform 0.12s ease; width: 9px; }
   .item-card[open] > summary::before { transform: rotate(90deg); }
   .item-card > summary:hover { background: rgba(255,255,255,0.03); }
-  .item-idx { color: var(--text-muted); font-family: 'JetBrains Mono', monospace; font-size: 10px; }
-  .item-head-id { color: #93c5fd; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; }
+  .item-idx { color: var(--text-muted); font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 10px; }
+  .item-head-id { color: #93c5fd; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; }
   .item-head-name { color: #f3f4f6; font-size: 11px; }
   .item-card > .param-table { border-top: 1px solid rgba(255,255,255,0.05); }
 
-  .json-pre { margin: 0; padding: 6px 8px; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.05); border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; }
+  .json-pre { margin: 0; padding: 6px 8px; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.05); border-radius: 4px; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; }
 
   /* Right-click copy menu on parameter rows */
   .param-table tr[data-pk] { cursor: context-menu; }
-  #param-ctx-menu { position: fixed; z-index: 9999; min-width: 180px; background: #1f1f23; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); font-size: 12px; }
+  #param-ctx-menu { position: fixed; z-index: 9999; min-width: 180px; background: #1f2024; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); font-size: 12px; }
   #param-ctx-menu .ctx-item { padding: 8px 12px; border-radius: 5px; cursor: pointer; color: #e5e7eb; user-select: none; }
   #param-ctx-menu .ctx-item:hover { background: rgba(255,255,255,0.08); color: #fff; }
 `;
@@ -1070,10 +1077,10 @@ export function renderLive(): string {
 
     <!-- Velocity sparkline timeline -->
     <div class="minimap-container" style="background:rgba(255,255,255,0.02); border:1px solid var(--border-color); border-radius:8px; padding:12px; margin-bottom:16px;">
-      <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted); margin-bottom:6px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">
+      <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted); margin-bottom:6px;">
         <span style="display:flex; align-items:center; gap:6px;">
           <span class="status-indicator active" style="width:6px; height:6px;"></span>
-          Event Flow Velocity
+          Event flow
         </span>
         <span id="minimap-rate">0 events/sec</span>
       </div>
@@ -1083,15 +1090,15 @@ export function renderLive(): string {
     <div class="live-toolbar">
       <input id="search" placeholder="Filter by event, parameter key or value..." autocomplete="off" />
       <div id="adjust-csv-wrap" style="display:none; align-items:center; gap:8px; font-size:12px; white-space:nowrap;">
-        <label class="btn secondary" style="cursor:pointer; padding:6px 10px;" title="Adjust panelinden indirilen event listesi (token,name)">
-          Adjust CSV yükle
+        <label class="btn secondary" style="cursor:pointer; padding:6px 10px;" title="Event list exported from the Adjust dashboard (token,name)">
+          Upload Adjust CSV
           <input type="file" id="adjust-csv-input" accept=".csv,text/csv" style="display:none;">
         </label>
         <span id="adjust-csv-status" style="color:var(--text-muted);"></span>
-        <button id="adjust-csv-clear" class="btn secondary" style="padding:4px 8px; font-size:11px; display:none;">Temizle</button>
+        <button id="adjust-csv-clear" class="btn secondary" style="padding:4px 8px; font-size:11px; display:none;">Clear names</button>
       </div>
       <label id="dataroid-noise-wrap" style="display:none; align-items:center; gap:6px; font-size:12px; white-space:nowrap; cursor:pointer;">
-        <input type="checkbox" id="dataroid-noise" checked> APM / config kayıtlarını gizle
+        <input type="checkbox" id="dataroid-noise" checked> Hide APM / config records
       </label>
       <button id="btn-pause" class="btn secondary">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
@@ -1102,8 +1109,8 @@ export function renderLive(): string {
         Muted
       </button>
       <button id="btn-clear" class="btn secondary">Clear</button>
-      <button id="btn-export" class="btn">Export CSV</button>
-      <span class="stats"><strong id="event-count" style="color:#fff;">0</strong> events · <strong id="event-unique" style="color:#fff;">0</strong> unique</span>
+      <button id="btn-export" class="btn secondary">Export CSV</button>
+      <span class="stats"><strong id="event-count" style="color:#fff;">0</strong> <span id="event-count-label">events</span> · <strong id="event-unique" style="color:#fff;">0</strong> unique</span>
     </div>
 
     <div class="live-grid">

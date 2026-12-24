@@ -88,7 +88,7 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
     if (!fallback) {
       throw new Error(
         `Setup web port ${webPort} is in use and no free port was found nearby. ` +
-          `Close the other Analytics Test window (or whatever holds the port) and relaunch.`
+          `Close the other Peek window (or whatever holds the port) and relaunch.`
       );
     }
     if (printTerminalUi) log.warn(`Setup web port ${webPort} busy — using ${fallback} instead.`);
@@ -118,7 +118,7 @@ export async function startWizard(opts: WizardOptions): Promise<WizardHandle> {
   try {
     const saved = JSON.parse(await readFile(proxyModeFile, "utf8")) as { analyticsOnly?: unknown; extraHosts?: unknown };
     if (typeof saved.analyticsOnly === "boolean") analyticsOnly = saved.analyticsOnly;
-    // Hosts the user chose to capture from the connections list ("Yakala").
+    // Hosts the user chose to capture from the connections list ("Capture").
     if (Array.isArray(saved.extraHosts)) {
       for (const h of saved.extraHosts) if (typeof h === "string" && h) extraHosts.add(h);
     }

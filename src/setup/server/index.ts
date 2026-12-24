@@ -7,6 +7,7 @@ import { renderHome } from "./pages-home.js";
 import { renderLive } from "./pages-live.js";
 import { renderAi } from "./pages-ai.js";
 import { buildSampleCsv } from "./sample-csv.js";
+import { LOGO_PNG_BASE64 } from "./logo.js";
 import { readAiSettings, writeAiSettings, publicAiSettings } from "../../ai/ai-settings.js";
 import { parseSpecWithProvider } from "../../ai/spec-parser.js";
 import { parseCanonicalSpec } from "../../ai/canonical-spec.js";
@@ -108,6 +109,13 @@ export class SetupServer {
   private buildHandler() {
     return buildRouter([
       {
+        path: "/logo.png",
+        handler: (_req, res) => {
+          res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" });
+          res.end(Buffer.from(LOGO_PNG_BASE64, "base64"));
+        }
+      },
+      {
         path: "/",
         handler: async (_req, res) => sendHtml(res, renderHome(await this.refreshedContext()))
       },
@@ -147,7 +155,7 @@ export class SetupServer {
             model: patch.model,
             baseUrl: patch.baseUrl
           });
-          sendJson(res, 200, { ok: true });
+          sendJson(res, 200, { ok: true, settings: publicAiSettings(await readAiSettings()) });
         }
       },
       {
@@ -156,7 +164,7 @@ export class SetupServer {
         handler: async (req, res) => {
           const settings = await readAiSettings();
           if (!settings.apiKey) {
-            sendJson(res, 200, { ok: false, error: "Önce Anthropic API anahtarını kaydet." });
+            sendJson(res, 200, { ok: false, error: "Save your AI API key first." });
             return;
           }
           // Allow large docs (whole source files).
@@ -169,7 +177,7 @@ export class SetupServer {
             return;
           }
           if (!doc.trim()) {
-            sendJson(res, 200, { ok: false, error: "Boş döküman." });
+            sendJson(res, 200, { ok: false, error: "The document is empty." });
             return;
           }
           const result = await parseSpecWithProvider({
@@ -191,9 +199,9 @@ export class SetupServer {
         path: "/api/ai/evaluate",
         handler: async (req, res) => {
           const body = await readRequestBody(req, 1024 * 1024);
-          let payload: { spec?: unknown; since?: string };
+          let payload: { spec?: unknown; since?: string; until?: string };
           try {
-            payload = JSON.parse(body) as { spec?: unknown; since?: string };
+            payload = JSON.parse(body) as { spec?: unknown; since?: string; until?: string };
           } catch {
             sendJson(res, 400, { ok: false, error: "invalid JSON" });
             return;
@@ -205,7 +213,8 @@ export class SetupServer {
             sendJson(res, 200, { ok: false, error: (err as Error).message.split("\n")[0] });
             return;
           }
-          const events = this.opts.proxy.recentEvents({ since: payload.since, limit: 100_000 });
+          const events = this.opts.proxy.recentEvents({ since: payload.since, limit: 100_000 })
+            .filter((e) => !payload.until || e.receivedAt <= payload.until);
           const evaluation = evaluateSpec(spec, events);
           sendJson(res, 200, { ok: true, evaluation, scannedEvents: events.length });
         }
@@ -217,9 +226,9 @@ export class SetupServer {
           const url = new URL(req.url ?? "/", "http://localhost");
           const format = url.searchParams.get("format") === "csv" ? "csv" : "html";
           const body = await readRequestBody(req, 1024 * 1024);
-          let payload: { spec?: unknown; since?: string };
+          let payload: { spec?: unknown; since?: string; until?: string };
           try {
-            payload = JSON.parse(body) as { spec?: unknown; since?: string };
+            payload = JSON.parse(body) as { spec?: unknown; since?: string; until?: string };
           } catch {
             sendText(res, "invalid JSON", 400);
             return;
@@ -228,10 +237,11 @@ export class SetupServer {
           try {
             spec = parseCanonicalSpec(payload.spec);
           } catch (err) {
-            sendText(res, (err as Error).message.split("\n")[0] ?? "geçersiz spec", 400);
+            sendText(res, (err as Error).message.split("\n")[0] ?? "invalid spec", 400);
             return;
           }
-          const events = this.opts.proxy.recentEvents({ since: payload.since, limit: 100_000 });
+          const events = this.opts.proxy.recentEvents({ since: payload.since, limit: 100_000 })
+            .filter((e) => !payload.until || e.receivedAt <= payload.until);
           const stamp = new Date().toISOString().replace(/[:.]/g, "-");
           if (format === "csv") {
             const csv = buildSpecCsv(spec, events);
@@ -258,6 +268,12 @@ export class SetupServer {
           const vendors = vendorsParam
             ? (vendorsParam.split(",").map((v) => v.trim()).filter(Boolean) as Vendor[])
             : undefined;
+          const after = url.searchParams.get("after");
+          if (after !== null) {
+            const page = this.opts.proxy.eventsAfter(Math.max(0, Number(after) || 0), vendors);
+            sendJson(res, 200, { ...page, bufferSize: this.opts.proxy.liveBufferSize() });
+            return;
+          }
           const since = url.searchParams.get("since") ?? undefined;
           const limit = Math.max(1, Math.min(500, Number(url.searchParams.get("limit") ?? 200) || 200));
           const events = this.opts.proxy.recentEvents({ vendors, since, limit });
@@ -284,7 +300,7 @@ export class SetupServer {
           if (!lan) {
             sendJson(res, 200, {
               ok: false,
-              error: "Kullanılabilir LAN IPv4 bulunamadı. Wi-Fi'ye bağlanıp tekrar dene.",
+              error: "No usable LAN IPv4 address found. Connect to Wi-Fi and try again.",
               lanIp: this.opts.lanIp,
               proxyHost: this.opts.proxyHost,
               proxyPort: this.opts.proxyPort
@@ -322,7 +338,7 @@ export class SetupServer {
           const csv = buildSampleCsv(events);
           res.writeHead(200, {
             "content-type": "text/csv; charset=utf-8",
-            "content-disposition": `attachment; filename="analytics-test-sample-${new Date()
+            "content-disposition": `attachment; filename="peek-events-${new Date()
               .toISOString()
               .replace(/[:.]/g, "-")}.csv"`
           });
@@ -360,7 +376,7 @@ export class SetupServer {
             const body = JSON.parse((await readRequestBody(req)) || "{}") as { host?: unknown; enabled?: unknown };
             const host = typeof body.host === "string" ? body.host.trim().toLowerCase() : "";
             if (!/^[a-z0-9.-]{1,253}$/.test(host)) {
-              sendJson(res, 400, { ok: false, error: "geçersiz adres" });
+              sendJson(res, 400, { ok: false, error: "invalid host" });
               return;
             }
             await this.opts.proxy.setWatchedHost(host, body.enabled !== false);
@@ -415,7 +431,7 @@ export class SetupServer {
             }
             pkg = pkg.trim();
             if (!pkg) {
-              sendJson(res, 400, { ok: false, error: "packageName gerekli (test edeceğin uygulamanın paket adı)." });
+              sendJson(res, 400, { ok: false, error: "packageName is required (the package name of the app you are testing)." });
               return;
             }
             await this.opts.firebaseLogcat.start(pkg, serial, discovery);
@@ -436,7 +452,7 @@ export class SetupServer {
       },
       { method: "POST", path: "/api/android/pair/start", handler: async (_req, res) => {
           if (!this.opts.adbPair) {
-            sendJson(res, 400, { ok: false, error: "adb bulunamadı — QR eşleştirme kullanılamıyor." });
+            sendJson(res, 400, { ok: false, error: "adb not found — QR pairing is unavailable." });
             return;
           }
           try {
@@ -472,7 +488,7 @@ export class SetupServer {
             let hostPort = "";
             try { hostPort = String((JSON.parse(body || "{}") as { hostPort?: string }).hostPort ?? "").trim(); } catch { /* ignore */ }
             if (!/^[\w.\-]+:\d+$/.test(hostPort)) {
-              sendJson(res, 400, { ok: false, error: "Geçerli bir IP:port gir (örn. 192.168.1.50:37015)." });
+              sendJson(res, 400, { ok: false, error: "Enter a valid IP:port (e.g. 192.168.1.50:37015)." });
               return;
             }
             const r = await this.device.connect(hostPort);
@@ -499,7 +515,7 @@ export class SetupServer {
             if (!cert.present) {
               sendJson(res, 200, {
                 ok: false,
-                error: "CA sertifikası henüz üretilmemiş. Kurulum sihirbazını bir kez aç, sonra tekrar dene."
+                error: "The CA certificate hasn't been generated yet. Open the setup page once, then try again."
               });
               return;
             }
@@ -546,13 +562,13 @@ export class SetupServer {
   private async serveCert(res: ServerResponse): Promise<void> {
     const info = await inspectCaCert();
     if (!info.present) {
-      sendText(res, "mitmproxy CA cert not generated yet — run `analytics-test setup android` once first.", 404);
+      sendText(res, "CA certificate not generated yet. Restart Peek and try again.", 404);
       return;
     }
     const buf = await readFile(info.cerPath);
     res.writeHead(200, {
       "content-type": "application/x-x509-ca-cert",
-      "content-disposition": `attachment; filename="mitmproxy-ca-cert.cer"`,
+      "content-disposition": `attachment; filename="peek-ca.cer"`,
       "content-length": String(buf.length)
     });
     res.end(buf);
@@ -610,7 +626,7 @@ export class SetupServer {
         id: "cert",
         status: cert.present ? "pass" : "fail",
         label: "CA certificate generated",
-        detail: cert.present ? cert.cerPath : "Run `analytics-test setup` to auto-generate."
+        detail: cert.present ? cert.cerPath : "Not generated yet. Restart Peek and try again."
       },
       {
         id: "traffic",

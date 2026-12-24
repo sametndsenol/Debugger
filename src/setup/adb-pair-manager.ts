@@ -56,7 +56,7 @@ export class AdbPairManager {
     this.serviceName = `studio-${randAlnum(10)}`;
     this.password = randAlnum(12);
     this.state = "waiting_scan";
-    this.message = "Telefonda Kablosuz hata ayıklama → QR kod ile cihaz eşleştir'i aç ve bu QR'ı okut.";
+    this.message = "On the phone open Wireless debugging → Pair device with QR code and scan this code.";
 
     // Bring up the openscreen mDNS backend so discovery works on Windows/Linux.
     await this.device.restartServerForMdns().catch(() => {});
@@ -92,10 +92,10 @@ export class AdbPairManager {
         const hit = svcs.find((s) => s.type.includes("pairing") && s.name === this.serviceName);
         if (hit) {
           this.state = "pairing";
-          this.message = "QR okundu, eşleştiriliyor…";
+          this.message = "QR scanned, pairing…";
           const pr = await this.device.pair(hit.hostPort, this.password);
           if (!pr.ok) {
-            this.fail(`Eşleştirme başarısız: ${truncate(pr.output)}`);
+            this.fail(`Pairing failed: ${truncate(pr.output)}`);
             return;
           }
           paired = true;
@@ -104,14 +104,14 @@ export class AdbPairManager {
         }
       }
       if (!paired) {
-        if (this.state === "waiting_scan") this.fail("Süre doldu — QR okutulmadı veya cihaz bulunamadı.");
+        if (this.state === "waiting_scan") this.fail("Timed out — the QR code wasn't scanned or the device wasn't found.");
         return;
       }
 
       // 2. Connect. adb usually auto-connects the paired device via mDNS; we
       //    also try the discovered connect service, then confirm via adb devices.
       this.state = "connecting";
-      this.message = "Bağlanılıyor…";
+      this.message = "Connecting…";
       const connectDeadline = Date.now() + CONNECT_TIMEOUT_MS;
       while (!this.stopFlag && Date.now() < connectDeadline) {
         // Check first: adb usually AUTO-connects the paired device via mDNS.
@@ -124,7 +124,7 @@ export class AdbPairManager {
         if (fresh) {
           this.serial = fresh.serial;
           this.state = "connected";
-          this.message = `Bağlandı: ${fresh.serial}`;
+          this.message = `Connected: ${fresh.serial}`;
           return;
         }
         // Not auto-connected yet — nudge it via the discovered connect service.
@@ -137,7 +137,7 @@ export class AdbPairManager {
       // discovered — common on some Windows/Wi-Fi setups). Tell the user to use
       // the manual IP:port from the phone's Wireless debugging screen.
       this.fail(
-        "Eşleşme başarılı ama otomatik bağlanılamadı. Telefonda Kablosuz hata ayıklama ekranındaki 'IP adresi ve Bağlantı Noktası'nı aşağıya girip Bağlan'a bas."
+        "Paired, but couldn't connect automatically. Enter the 'IP address & Port' from the phone's Wireless debugging screen below and press Connect manually."
       );
     } finally {
       this.running = false;

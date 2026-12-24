@@ -20,7 +20,11 @@ export type BootstrapResult = {
   createdConfig: boolean;
 };
 
-const DEFAULT_CONFIG_YAML = `# analytics-test.config.yaml — created on first launch by the desktop app.
+// Written once so a value the user later sets by hand is never "migrated" back.
+const MIGRATED_MARK = "# config-migrated: 1";
+
+const DEFAULT_CONFIG_YAML = `${MIGRATED_MARK}
+# analytics-test.config.yaml — created on first launch by the desktop app.
 # You can edit any of these values; the app re-reads the file on start.
 
 proxy:
@@ -97,6 +101,7 @@ export function bootstrapUserDir(userDataDir: string): BootstrapResult {
 function migrateConfig(configPath: string): void {
   try {
     const original = readFileSync(configPath, "utf8");
+    if (original.includes(MIGRATED_MARK)) return;
     let next = original;
 
     // The proxy port default moved 8080 → 2000. Only rewrite the proxy
@@ -109,7 +114,7 @@ function migrateConfig(configPath: string): void {
     // otherwise stay stuck capturing only the firebase/ga4/adjust hosts.
     next = next.replace(/^(\s+)captureAll:\s*false\s*$/m, "$1captureAll: true");
 
-    if (next !== original) writeFileSync(configPath, next, "utf8");
+    writeFileSync(configPath, `${MIGRATED_MARK}\n${next}`, "utf8");
   } catch {
     // Migration is best-effort; a malformed file will surface later when
     // the wizard tries to load it and reports a clear validation error.

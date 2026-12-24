@@ -151,7 +151,7 @@ export async function parseSpecWithProvider(args: ParseSpecArgs): Promise<ParseS
     return { ok: false, error: `Network error: ${(err as Error).message}` };
   }
   if (!textResult.ok) return textResult;
-  if (!textResult.text.trim()) return { ok: false, error: "Model boş yanıt döndü." };
+  if (!textResult.text.trim()) return { ok: false, error: "The model returned an empty response." };
   try {
     return { ok: true, spec: parseSpecResponse(textResult.text) };
   } catch (err) {
@@ -244,7 +244,7 @@ async function callOpenAi(
       temperature: 0
     })
   });
-  if (!res.ok) return { ok: false, error: `OpenAI-uyumlu API ${res.status}: ${(await safeText(res)).slice(0, 300)}` };
+  if (!res.ok) return { ok: false, error: `OpenAI-compatible API ${res.status}: ${(await safeText(res)).slice(0, 300)}` };
   const payload = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   return { ok: true, text: payload.choices?.[0]?.message?.content ?? "" };
 }

@@ -1,5 +1,5 @@
 appId: dev.analyticstest.app
-productName: Analytics Test
+productName: Peek
 copyright: Copyright (c) 2026
 asar: true
 
@@ -51,8 +51,7 @@ win:
       arch: [x64]
     - target: portable
       arch: [x64]
-  # Optional icon — drop your own at electron/resources/icon.ico
-  # icon: electron/resources/icon.ico
+  icon: electron/resources/icon.png
   artifactName: "${productName}-${version}-${arch}.${ext}"
 
 nsis:
@@ -61,8 +60,8 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Analytics Test
-  uninstallDisplayName: "Analytics Test ${version}"
+  shortcutName: Peek
+  uninstallDisplayName: "Peek ${version}"
 
 portable:
   artifactName: "${productName}-${version}-portable.${ext}"
@@ -76,7 +75,7 @@ mac:
   # Unsigned build (no Apple Developer cert). Users may need to right-click →
   # Open the first time. Set CSC_LINK/CSC_KEY_PASSWORD + notarize later.
   identity: null
-  # icon: electron/resources/icon.icns
+  icon: electron/resources/icon.icns
 
 # Signing left intentionally empty. To sign later, set CSC_LINK / CSC_KEY_PASSWORD
 # env vars in CI — electron-builder picks them up automatically.

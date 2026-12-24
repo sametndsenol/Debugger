@@ -15,13 +15,15 @@ async function refresh() {
     const running = s.proxy.running;
     const indicator = document.getElementById('proxy-indicator');
     const statusText = document.getElementById('proxy-status-text');
+    document.getElementById('btn-start').style.display = running ? 'none' : '';
+    document.getElementById('btn-stop').style.display = running ? '' : 'none';
     if (running) {
       indicator.className = 'status-indicator active';
-      statusText.textContent = 'RUNNING';
+      statusText.textContent = 'Running';
       statusText.style.color = '#34d399';
     } else {
       indicator.className = 'status-indicator';
-      statusText.textContent = 'STOPPED';
+      statusText.textContent = 'Stopped';
       statusText.style.color = '#f87171';
     }
 
@@ -30,7 +32,7 @@ async function refresh() {
     setText('proxy-host', phoneHost + ':' + s.proxy.port);
     setText('captured-count', String(s.proxy.capturedCount));
 
-    // Keep the Connection Info card in sync (IP can change when Wi-Fi changes).
+    // Keep the Connection card in sync (IP can change when Wi-Fi changes).
     if (s.setup) {
       setText('conn-lan-ip', s.setup.lanIp);
       setText('conn-proxy-host', s.setup.proxyHost);
@@ -46,7 +48,7 @@ async function refresh() {
     const certPill = document.getElementById('pill-cert');
     if (certPill) {
       certPill.className = s.cert.present ? 'pill ok' : 'pill warn';
-      certPill.textContent = s.cert.present ? 'installed' : 'missing';
+      certPill.textContent = s.cert.present ? 'ready' : 'missing';
     }
 
     // Render Distribution Chart
@@ -100,24 +102,9 @@ setInterval(refresh, 2500);
 `;
 
 const HOME_STYLES = `
-  .hero {
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
-  }
-  .hero h1 {
-    font-size: 24px;
-    font-weight: 700;
-    margin: 0 0 10px;
-    letter-spacing: -0.02em;
-    color: #ffffff;
-  }
-  .hero p {
-    font-size: 14px;
-    color: var(--text-muted);
-    margin: 0 0 20px;
-    line-height: 1.6;
-  }
-  
+  .intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+  .intro p { margin: 0; font-size: 15px; color: var(--text-main); }
+
   /* Status Indicator */
   .status-indicator-wrapper {
     display: flex;
@@ -136,35 +123,17 @@ const HOME_STYLES = `
     background: #10b981;
   }
 
-  .evt-vendor { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; }
-  .evt-vendor.v-firebase { background: rgba(245, 158, 11, 0.12); color: #fb923c; border: 1px solid rgba(245, 158, 11, 0.25); }
-  .evt-vendor.v-ga4 { background: rgba(59, 130, 246, 0.12); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.25); }
-  .evt-vendor.v-adjust { background: rgba(139, 92, 246, 0.12); color: #a78bfa; border: 1px solid rgba(139, 92, 246, 0.25); }
-  .evt-vendor.v-appsflyer { background: rgba(236, 72, 153, 0.12); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.25); }
-  .evt-vendor.v-facebook { background: rgba(37, 99, 235, 0.12); color: #60a5fa; border: 1px solid rgba(37, 99, 235, 0.25); }
-  .evt-vendor.v-tiktok { background: rgba(0, 242, 234, 0.12); color: #00f2ea; border: 1px solid rgba(0, 242, 234, 0.25); }
-  .evt-vendor.v-insider { background: rgba(250, 204, 21, 0.12); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.25); }
-  .evt-vendor.v-dataroid { background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25); }
-  .evt-vendor.v-amplitude { background: rgba(20, 184, 166, 0.12); color: #2dd4bf; border: 1px solid rgba(20, 184, 166, 0.25); }
-  .evt-vendor.v-unknown { background: rgba(107, 114, 128, 0.12); color: #9ca3af; border: 1px solid rgba(107, 114, 128, 0.25); }
 `;
 
 export function renderHome(ctx: HomeContext): string {
   const body = `
     <style>${HOME_STYLES}</style>
     
-    <div class="card hero">
-      <h1>Automated Analytics Debugger</h1>
-      <p>A local console to capture network traffic from iOS or Android devices, auto-normalize analytics events, and inspect them live as they arrive.</p>
+    <div class="intro">
+      <p>See the analytics events your app sends, as it sends them.</p>
       <div class="row">
-        <a class="btn" href="/live">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-          Open live debug
-        </a>
-        <a class="btn secondary" href="/setup">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
-          Setup wizard
-        </a>
+        <a class="btn" href="/live">Open Live debug</a>
+        <a class="btn secondary" href="/setup">Set up a device</a>
       </div>
     </div>
 
@@ -172,17 +141,16 @@ export function renderHome(ctx: HomeContext): string {
       <div class="card" style="display:flex; flex-direction:column; justify-content:space-between;">
         <div>
           <h2>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="2" y="2" width="20" height="20" rx="4"></rect><path d="M9 22V12h6v10"></path></svg>
-            Local Capture Proxy
+            Proxy
           </h2>
           <div class="status-indicator-wrapper">
             <div class="status-indicator" id="proxy-indicator"></div>
-            <span style="font-weight:700; font-size:14px; letter-spacing:0.05em;" id="proxy-status-text">CHECKING…</span>
+            <span style="font-weight:600; font-size:14px;" id="proxy-status-text">Checking…</span>
           </div>
           <div class="kv">
             <div>Listening on</div><div><code id="proxy-host">--</code></div>
-            <div>Captured Requests</div><div><strong id="captured-count" style="font-size:15px; color:#a5b4fc;">0</strong></div>
-            <div>Last Event</div><div><code id="last-event" style="color:#f472b6;">no events yet</code></div>
+            <div>Captured requests</div><div><strong id="captured-count" style="font-size:15px;">0</strong></div>
+            <div>Last event</div><div><code id="last-event">no events yet</code></div>
             <div>CA cert</div><div><span class="pill idle" id="pill-cert">checking…</span></div>
           </div>
         </div>
@@ -191,7 +159,7 @@ export function renderHome(ctx: HomeContext): string {
             <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
             Start Proxy
           </button>
-          <button id="btn-stop" class="btn secondary" onclick="proxyAction('stop')">
+          <button id="btn-stop" class="btn secondary" style="display:none;" onclick="proxyAction('stop')">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>
             Stop Proxy
           </button>
@@ -200,8 +168,7 @@ export function renderHome(ctx: HomeContext): string {
 
       <div class="card" id="distribution-card" style="display:none;">
         <h2>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
-          Event Distribution
+          Events by vendor
         </h2>
         <div id="distribution-bars" style="margin-top:14px;"></div>
       </div>
@@ -209,12 +176,11 @@ export function renderHome(ctx: HomeContext): string {
       <div class="card">
         <h2 style="justify-content:space-between;">
           <span style="display:flex; align-items:center; gap:8px;">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-            Connection Info
+            Connection
           </span>
-          <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:5px 10px; font-size:12px;" title="Wi-Fi değiştiyse IP'yi yenile">
+          <button class="btn secondary" onclick="window.refreshNetwork()" style="padding:5px 10px; font-size:12px;" title="Refresh the IP if your Wi-Fi changed">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-            IP yenile
+            Refresh IP
           </button>
         </h2>
         <div class="kv">

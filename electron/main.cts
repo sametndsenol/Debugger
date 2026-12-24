@@ -44,6 +44,11 @@ let wizard: WizardHandle | null = null;
 let shuttingDown = false;
 let bootstrapPaths: ReturnType<typeof bootstrapUserDir> | null = null;
 
+// The app used to be called "Analytics Test". Keep using that data folder so
+// existing settings, captures and saved Adjust names survive the rename. Must
+// run before the single-instance lock, which lives inside userData.
+app.setPath("userData", join(app.getPath("appData"), "Analytics Test"));
+
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) {
   app.quit();
@@ -104,8 +109,8 @@ async function boot(): Promise<void> {
     minWidth: 820,
     minHeight: 560,
     show: false,
-    backgroundColor: "#030712",
-    title: "Analytics Test",
+    backgroundColor: "#07060d",
+    title: "Peek",
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -165,14 +170,13 @@ async function boot(): Promise<void> {
     setupUrl =
       "data:text/html;charset=utf-8," +
       encodeURIComponent(`<!DOCTYPE html><meta charset="utf-8" />
-<title>analytics-test — failed to start</title>
-<style>body{font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;margin:40px;color:#111}
+<title>Peek — failed to start</title>
+<style>body{font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;margin:40px;color:#f4f4f5;background:#07060d}
 pre{background:#fee2e2;color:#7f1d1d;padding:12px;border-radius:6px;white-space:pre-wrap}</style>
-<h1>analytics-test could not start the setup server</h1>
+<h1>Peek could not start the setup server</h1>
 <pre>${escapeHtml(message)}</pre>
-<p>Most likely the configured setup port (9080) is in use. Edit
-<code>${escapeHtml(bootstrapPaths.configPath)}</code> and change <code>setup.webPort</code>.
-Then quit and relaunch the app.</p>`);
+<p>Check that this computer is connected to Wi-Fi or Ethernet, then quit and relaunch Peek.
+If the message mentions a port or the config file, edit <code>${escapeHtml(bootstrapPaths.configPath)}</code>.</p>`);
   }
 
   // The user may have closed the loading window while the wizard was booting.
@@ -184,21 +188,21 @@ function loadingPage(): string {
   return (
     "data:text/html;charset=utf-8," +
     encodeURIComponent(`<!DOCTYPE html><html><head><meta charset="utf-8" />
-<title>Analytics Test</title>
+<title>Peek</title>
 <style>
   html,body{height:100%;margin:0}
-  body{background:#030712;color:#e5e7eb;font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;
+  body{background:#07060d;color:#e5e7eb;font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;
        display:flex;align-items:center;justify-content:center;flex-direction:column;gap:22px}
   .spinner{width:46px;height:46px;border-radius:50%;border:4px solid rgba(148,163,184,.25);
-           border-top-color:#38bdf8;animation:spin .8s linear infinite}
+           border-top-color:#8b5cf6;animation:spin .8s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
   h1{font-size:18px;font-weight:600;margin:0;letter-spacing:.2px}
   p{margin:0;color:#94a3b8;font-size:13px}
 </style></head>
 <body>
   <div class="spinner"></div>
-  <h1>Analytics Test başlatılıyor…</h1>
-  <p>Proxy ve kurulum sunucusu hazırlanıyor</p>
+  <h1>Starting Peek…</h1>
+  <p>Preparing the proxy and setup server</p>
 </body></html>`)
   );
 }

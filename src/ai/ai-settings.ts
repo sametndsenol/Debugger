@@ -78,7 +78,13 @@ export async function writeAiSettings(patch: {
   model?: string;
   baseUrl?: string;
 }): Promise<void> {
-  let current: { provider?: string; apiKey?: string; model?: string; baseUrl?: string } = {};
+  let current: {
+    provider?: string;
+    apiKey?: string;
+    apiKeys?: Record<string, string | undefined>;
+    model?: string;
+    baseUrl?: string;
+  } = {};
   try {
     current = JSON.parse(await readFile(aiSettingsFile(), "utf8")) as typeof current;
   } catch {
@@ -95,9 +101,16 @@ export async function writeAiSettings(patch: {
         ? DEFAULT_MODELS[provider]
         : current.model ?? DEFAULT_MODELS[provider];
 
+  // Remember one key per provider, so switching never sends provider A's key
+  // to provider B and switching back does not lose it.
+  const apiKeys = { ...current.apiKeys };
+  if (current.apiKey) apiKeys[normalizeProvider(current.provider)] = current.apiKey;
+  if (patch.apiKey !== undefined) apiKeys[provider] = patch.apiKey;
+
   const next = {
     provider,
-    apiKey: patch.apiKey !== undefined ? patch.apiKey : current.apiKey,
+    apiKey: apiKeys[provider],
+    apiKeys,
     model,
     baseUrl: patch.baseUrl !== undefined ? patch.baseUrl : current.baseUrl
   };

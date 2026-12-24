@@ -40,7 +40,7 @@ function renderHtml(report: RunReport): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Analytics Test Report: ${escape(report.runId)}</title>
+  <title>Peek Report: ${escape(report.runId)}</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
